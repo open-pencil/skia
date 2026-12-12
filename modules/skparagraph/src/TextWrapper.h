@@ -214,7 +214,7 @@ private:
     }
 
     void lookAhead(SkScalar maxWidth, Cluster* endOfClusters, bool applyRoundingHack,
-                   bool trimLetterSpacing);
+                   bool trimLetterSpacing, bool startLongWordsOnNewLine);
     void moveForward(bool hasEllipsis);
     void trimEndSpaces(TextAlign align);
     std::tuple<Cluster*, size_t, SkScalar> trimStartSpaces(Cluster* endOfClusters);

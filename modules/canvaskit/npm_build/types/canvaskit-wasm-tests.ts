@@ -613,6 +613,7 @@ function paragraphBuilderTests(CK: CanvasKit, fontMgr?: FontMgr, paint?: Paint) 
         textDirection: CK.TextDirection.LTR,
         textHeightBehavior: CK.TextHeightBehavior.DisableFirstAscent,
         trimLetterSpacing: true,
+        startLongWordsOnNewLine: true,
     });
     const blueText = new CK.TextStyle({ // $ExpectType TextStyle
         backgroundColor: CK.Color(234, 208, 232), // light pink
