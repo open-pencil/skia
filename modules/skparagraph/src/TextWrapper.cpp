@@ -71,6 +71,19 @@ void TextWrapper::lookAhead(SkScalar maxWidth, Cluster* endOfClusters, bool appl
 
     LineBreakerWithLittleRounding breaker(maxWidth, applyRoundingHack);
     Cluster* nextNonBreakingSpace = nullptr;
+    // OpenPencil: whether the line's words hold a glyph, rather than only the spaces it starts
+    // with.
+    auto wordsHoldGlyphs = [this] {
+        if (fWords.empty()) {
+            return false;
+        }
+        for (auto cluster = fWords.startCluster(); cluster <= fWords.endCluster(); ++cluster) {
+            if (!cluster->isWhitespaceBreak()) {
+                return true;
+            }
+        }
+        return false;
+    };
     for (auto cluster = fEndLine.endCluster(); cluster < endOfClusters; ++cluster) {
         if (cluster->isHardBreak()) {
         } else if (
@@ -160,9 +173,11 @@ void TextWrapper::lookAhead(SkScalar maxWidth, Cluster* endOfClusters, bool appl
                 // If the word is too long we can break it right now and hope it's enough
                 fMinIntrinsicWidth = std::max(fMinIntrinsicWidth, nextWordLength);
                 // OpenPencil: with ParagraphStyle::getStartLongWordsOnNewLine, a line that holds
-                // words ends before the long word, which then breaks on a line of its own.
+                // words ends before the long word, which then breaks on a line of its own; spaces
+                // the line starts with stay with the word.
                 if (fWords.empty() ||
-                    (!startLongWordsOnNewLine && fClusters.endPos() - fClusters.startPos() > 1)) {
+                    (startLongWordsOnNewLine ? !wordsHoldGlyphs()
+                                             : fClusters.endPos() - fClusters.startPos() > 1)) {
                     fTooLongWord = true;
                 } else {
                     // Even if the word is too long there is a very little space on this line.
@@ -171,7 +186,7 @@ void TextWrapper::lookAhead(SkScalar maxWidth, Cluster* endOfClusters, bool appl
             }
 
             if (cluster->width() - trailingSpacing(cluster, trimLetterSpacing) > maxWidth &&
-                (fWords.empty() || !startLongWordsOnNewLine)) {
+                (!startLongWordsOnNewLine || !wordsHoldGlyphs())) {
                 fClusters.extend(cluster);
                 fTooLongCluster = true;
                 fTooLongWord = true;
