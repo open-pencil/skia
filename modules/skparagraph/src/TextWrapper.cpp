@@ -72,13 +72,13 @@ void TextWrapper::lookAhead(SkScalar maxWidth, Cluster* endOfClusters, bool appl
     LineBreakerWithLittleRounding breaker(maxWidth, applyRoundingHack);
     Cluster* nextNonBreakingSpace = nullptr;
     // OpenPencil: whether the line's words hold a glyph, rather than only the spaces it starts
-    // with.
+    // with, no-break spaces among them.
     auto wordsHoldGlyphs = [this] {
         if (fWords.empty()) {
             return false;
         }
         for (auto cluster = fWords.startCluster(); cluster <= fWords.endCluster(); ++cluster) {
-            if (!cluster->isWhitespaceBreak()) {
+            if (!cluster->isWhitespaceBreak() && !cluster->isIntraWordBreak()) {
                 return true;
             }
         }
