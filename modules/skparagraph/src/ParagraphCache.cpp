@@ -187,6 +187,7 @@ uint32_t ParagraphCacheKey::computeHash() const {
     hash = mix(hash, SkGoodHash()(fParagraphStyle.getTextDirection()));
     hash = mix(hash, SkGoodHash()(fParagraphStyle.getReplaceTabCharacters() ? 1 : 0));
     hash = mix(hash, SkGoodHash()(fParagraphStyle.getTrimLetterSpacing() ? 1 : 0));
+    hash = mix(hash, SkGoodHash()(fParagraphStyle.getStartLongWordsOnNewLine() ? 1 : 0));
 
     auto& strutStyle = fParagraphStyle.getStrutStyle();
     if (strutStyle.getStrutEnabled()) {
@@ -228,6 +229,10 @@ bool ParagraphCacheKey::operator==(const ParagraphCacheKey& other) const {
         return false;
     }
     if (fParagraphStyle.getTrimLetterSpacing() != other.fParagraphStyle.getTrimLetterSpacing()) {
+        return false;
+    }
+    if (fParagraphStyle.getStartLongWordsOnNewLine() !=
+        other.fParagraphStyle.getStartLongWordsOnNewLine()) {
         return false;
     }
     if (fParagraphStyle.getTextDirection() != other.fParagraphStyle.getTextDirection()) {

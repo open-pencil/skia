@@ -1309,6 +1309,11 @@ export interface ParagraphStyle {
      * longest line, and out of its alignment unless the line wraps at a space.
      */
     trimLetterSpacing?: boolean;
+    /**
+     * OpenPencil: a word too long for its line starts a line of its own and breaks there, as
+     * design tools wrap it, rather than breaking where it begins, after the words before it.
+     */
+    startLongWordsOnNewLine?: boolean;
 }
 
 export interface PositionWithAffinity {

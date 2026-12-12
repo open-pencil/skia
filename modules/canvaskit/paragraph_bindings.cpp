@@ -268,6 +268,7 @@ struct SimpleParagraphStyle {
     SimpleStrutStyle strutStyle;
     bool applyRoundingHack;
     bool trimLetterSpacing;
+    bool startLongWordsOnNewLine;
 };
 
 para::ParagraphStyle toParagraphStyle(const SimpleParagraphStyle& s) {
@@ -295,6 +296,7 @@ para::ParagraphStyle toParagraphStyle(const SimpleParagraphStyle& s) {
     }
     ps.setApplyRoundingHack(s.applyRoundingHack);
     ps.setTrimLetterSpacing(s.trimLetterSpacing);
+    ps.setStartLongWordsOnNewLine(s.startLongWordsOnNewLine);
     ps.setTextHeightBehavior(s.textHeightBehavior);
     ps.setReplaceTabCharacters(s.replaceTabCharacters);
     return ps;
@@ -806,7 +808,8 @@ EMSCRIPTEN_BINDINGS(Paragraph) {
         .field("textStyle",            &SimpleParagraphStyle::textStyle)
         .field("strutStyle",           &SimpleParagraphStyle::strutStyle)
         .field("applyRoundingHack",    &SimpleParagraphStyle::applyRoundingHack)
-        .field("trimLetterSpacing",    &SimpleParagraphStyle::trimLetterSpacing);
+        .field("trimLetterSpacing",    &SimpleParagraphStyle::trimLetterSpacing)
+        .field("startLongWordsOnNewLine", &SimpleParagraphStyle::startLongWordsOnNewLine);
 
     value_object<SimpleStrutStyle>("StrutStyle")
         .field("_fontFamiliesPtr", &SimpleStrutStyle::fontFamiliesPtr)

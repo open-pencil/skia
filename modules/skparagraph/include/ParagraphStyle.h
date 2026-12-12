@@ -86,7 +86,8 @@ struct ParagraphStyle {
                this->fDefaultTextStyle == rhs.fDefaultTextStyle &&
                this->fReplaceTabCharacters == rhs.fReplaceTabCharacters &&
                this->fFakeMissingFontStyles == rhs.fFakeMissingFontStyles &&
-               this->fTrimLetterSpacing == rhs.fTrimLetterSpacing;
+               this->fTrimLetterSpacing == rhs.fTrimLetterSpacing &&
+               this->fStartLongWordsOnNewLine == rhs.fStartLongWordsOnNewLine;
 
     }
 
@@ -143,6 +144,11 @@ struct ParagraphStyle {
     bool getTrimLetterSpacing() const { return fTrimLetterSpacing; }
     void setTrimLetterSpacing(bool value) { fTrimLetterSpacing = value; }
 
+    // OpenPencil: a word too long for its line starts a line of its own and breaks there, as
+    // design tools wrap it, rather than breaking where it begins, after the words before it.
+    bool getStartLongWordsOnNewLine() const { return fStartLongWordsOnNewLine; }
+    void setStartLongWordsOnNewLine(bool value) { fStartLongWordsOnNewLine = value; }
+
 private:
     StrutStyle fStrutStyle;
     TextStyle fDefaultTextStyle;
@@ -159,6 +165,7 @@ private:
     bool fApplyRoundingHack = true;
     bool fLetterSpacingByCSSSpec = false;
     bool fTrimLetterSpacing = false;
+    bool fStartLongWordsOnNewLine = false;
 };
 }  // namespace textlayout
 }  // namespace skia

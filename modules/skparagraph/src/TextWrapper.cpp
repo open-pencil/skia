@@ -61,7 +61,7 @@ SkScalar trailingSpacing(const Cluster* cluster, bool trim) {
 }  // namespace
 
 void TextWrapper::lookAhead(SkScalar maxWidth, Cluster* endOfClusters, bool applyRoundingHack,
-                            bool trimLetterSpacing) {
+                            bool trimLetterSpacing, bool startLongWordsOnNewLine) {
 
     reset();
     fEndLine.metrics().clean();
@@ -159,8 +159,10 @@ void TextWrapper::lookAhead(SkScalar maxWidth, Cluster* endOfClusters, bool appl
                 }
                 // If the word is too long we can break it right now and hope it's enough
                 fMinIntrinsicWidth = std::max(fMinIntrinsicWidth, nextWordLength);
-                if (fClusters.endPos() - fClusters.startPos() > 1 ||
-                    fWords.empty()) {
+                // OpenPencil: with ParagraphStyle::getStartLongWordsOnNewLine, a line that holds
+                // words ends before the long word, which then breaks on a line of its own.
+                if (fWords.empty() ||
+                    (!startLongWordsOnNewLine && fClusters.endPos() - fClusters.startPos() > 1)) {
                     fTooLongWord = true;
                 } else {
                     // Even if the word is too long there is a very little space on this line.
@@ -168,7 +170,8 @@ void TextWrapper::lookAhead(SkScalar maxWidth, Cluster* endOfClusters, bool appl
                 }
             }
 
-            if (cluster->width() - trailingSpacing(cluster, trimLetterSpacing) > maxWidth) {
+            if (cluster->width() - trailingSpacing(cluster, trimLetterSpacing) > maxWidth &&
+                (fWords.empty() || !startLongWordsOnNewLine)) {
                 fClusters.extend(cluster);
                 fTooLongCluster = true;
                 fTooLongWord = true;
@@ -329,7 +332,8 @@ void TextWrapper::breakTextIntoLines(ParagraphImpl* parent,
     while (fEndLine.endCluster() != end) {
 
         this->lookAhead(maxWidth, end, parent->getApplyRoundingHack(),
-                        parent->paragraphStyle().getTrimLetterSpacing());
+                        parent->paragraphStyle().getTrimLetterSpacing(),
+                        parent->paragraphStyle().getStartLongWordsOnNewLine());
 
         auto lastLine = (hasEllipsis && unlimitedLines) || fLineNumber >= maxLines;
         needEllipsis = hasEllipsis && !endlessLine && lastLine;
