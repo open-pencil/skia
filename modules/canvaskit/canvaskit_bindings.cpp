@@ -1115,6 +1115,11 @@ private:
     const SkMatrix*        fLM;
 };
 
+// Defined in src/core/SkBlitter.cpp: when true, every raster draw goes through SkRasterPipeline
+// instead of the legacy 8-bit blitters, such as the sprite blitter that draws a layer back at an
+// opacity with its own integer rounding.
+extern bool gSkForceRasterPipelineBlitter;
+
 EMSCRIPTEN_BINDINGS(Skia) {
 #ifdef ENABLE_GPU
     constant("gpu", true);
@@ -1147,6 +1152,9 @@ EMSCRIPTEN_BINDINGS(Skia) {
     function("getDecodeCacheLimitBytes", &SkResourceCache::GetTotalByteLimit);
     function("setDecodeCacheLimitBytes", &SkResourceCache::SetTotalByteLimit);
     function("getDecodeCacheUsedBytes", &SkResourceCache::GetTotalBytesUsed);
+    function("setForceRasterPipelineBlitter", optional_override([](bool force)->void {
+        gSkForceRasterPipelineBlitter = force;
+    }));
 
     function("_computeTonalColors", &computeTonalColors);
     function("_decodeAnimatedImage",

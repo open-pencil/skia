@@ -72,6 +72,7 @@ var CanvasKit = {
   multiplyByAlpha: function() {},
   parseColorString: function() {},
   setDecodeCacheLimitBytes: function() {},
+  setForceRasterPipelineBlitter: function() {},
   getShadowLocalBounds: function() {},
   // Defined by emscripten.
   createContext: function() {},

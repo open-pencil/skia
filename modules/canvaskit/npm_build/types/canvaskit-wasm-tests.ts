@@ -416,6 +416,7 @@ function globalTests(CK: CanvasKit, path?: Path) {
     const n = CK.getDecodeCacheLimitBytes();
     const u = CK.getDecodeCacheUsedBytes();
     CK.setDecodeCacheLimitBytes(1000);
+    CK.setForceRasterPipelineBlitter(true);
     const matr = CK.Matrix.rotated(Math.PI / 6);
     const p = CK.getShadowLocalBounds(matr, path, [0, 0, 1], [500, 500, 20], 20,
         CK.ShadowDirectionalLight | CK.ShadowGeometricOnly | CK.ShadowDirectionalLight);
