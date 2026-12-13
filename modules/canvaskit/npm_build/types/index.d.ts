@@ -370,6 +370,16 @@ export interface CanvasKit {
     setDecodeCacheLimitBytes(size: number): void;
 
     /**
+     * Sends every CPU raster draw through Skia's raster pipeline instead of its legacy 8-bit
+     * blitters. Those round on their own, so a layer drawn back at an opacity comes out up to a
+     * level darker, more with each nested layer; through the pipeline each layer rounds once.
+     * Slower where the legacy blitters were fast, such as solid fills. Off by default, global to
+     * the module; GPU surfaces are unaffected.
+     * @param force - whether CPU drawing always takes the raster pipeline.
+     */
+    setForceRasterPipelineBlitter(force: boolean): void;
+
+    /**
      * Decodes the given bytes into an animated image. Returns null if the bytes were invalid.
      * The passed in bytes will be copied into the WASM heap, so the caller can dispose of them.
      *
