@@ -94,6 +94,11 @@ void GrDrawingManager::freeGpuResources() {
     fSoftwarePathRenderer = nullptr;
 }
 
+static bool starts_programs_before_flush(GrRecordingContext* context) {
+    return context->priv().options().fStartProgramsBeforeFlush &&
+           context->backend() == GrBackendApi::kOpenGL;
+}
+
 // MDB TODO: make use of the 'proxies' parameter.
 bool GrDrawingManager::flush(SkSpan<GrSurfaceProxy*> proxies,
                              SkSurfaces::BackendSurfaceAccess access,
@@ -209,7 +214,7 @@ bool GrDrawingManager::flush(SkSpan<GrSurfaceProxy*> proxies,
                            this->executeRenderTasks(&flushState);
     }
     this->removeRenderTasks();
-    if (fContext->priv().options().fStartProgramsBeforeFlush) {
+    if (starts_programs_before_flush(fContext)) {
         // Only the ops just removed used what was allocated while pre-preparing them.
         fContext->priv().freeRecordTimeAllocator();
     }
@@ -260,15 +265,24 @@ bool GrDrawingManager::executeRenderTasks(GrOpFlushState* flushState) {
 
     bool anyRenderTasksExecuted = false;
 
-    if (fContext->priv().options().fStartProgramsBeforeFlush) {
+    if (starts_programs_before_flush(fContext)) {
         // Start every program these tasks need before the first draw waits for one, so the driver
         // builds them side by side. The ops then draw with the program infos made here.
         fContext->priv().makeRecordTimeAllocator();
         for (const auto& renderTask : fDAG) {
-            if (renderTask && renderTask->isInstantiated()) {
-                renderTask->prePrepare(fContext);
+            // Only ops tasks: a replayed display list was pre-prepared as it was recorded.
+            skgpu::ganesh::OpsTask* opsTask = renderTask ? renderTask->asOpsTask() : nullptr;
+            if (!opsTask || !opsTask->isInstantiated()) {
+                continue;
+            }
+            // Pre-preparing reads the sample count off the target, which dynamic MSAA overrides.
+            const bool targetIsMSAA =
+                    opsTask->target(0)->asRenderTargetProxy()->numSamples() > 1;
+            if (opsTask->usesMSAASurface() == targetIsMSAA) {
+                opsTask->prePrepare(fContext);
             }
         }
+        fContext->asDirectContext()->priv().startRecordedPrograms();
     }
 
     for (const auto& renderTask : fDAG) {

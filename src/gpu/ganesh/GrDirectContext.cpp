@@ -238,8 +238,8 @@ void GrDirectContext::freeGpuResources() {
 }
 
 void GrDirectContext::recordProgramInfo(const GrProgramInfo* programInfo) {
-    if (programInfo && fGpu) {
-        fGpu->startProgram(*programInfo);
+    if (programInfo) {
+        fFlushProgramInfos.push_back(programInfo);
     }
 }
 
