@@ -954,6 +954,8 @@ protected:
 
     GrDirectContext* asDirectContext() override { return this; }
 
+    void recordProgramInfo(const GrProgramInfo*) override;
+
 private:
     // This call will make sure out work on the GPU is finished and will execute any outstanding
     // asynchronous work (e.g. calling finished procs, freeing resources, etc.) related to the

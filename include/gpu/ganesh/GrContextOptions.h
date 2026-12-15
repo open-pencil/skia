@@ -166,6 +166,12 @@ struct SK_API GrContextOptions {
     int fRuntimeProgramCacheSize = 256;
 
     /**
+     * Start compiling all the GPU programs a flush needs before its first draw, rather than one at
+     * a time as each draw waits for its own. Faster where the driver compiles in parallel. GL only.
+     */
+    bool fStartProgramsBeforeFlush = false;
+
+    /**
      * Specifies the number of samples Ganesh should use when performing internal draws with MSAA
      * (hardware capabilities permitting).
      *

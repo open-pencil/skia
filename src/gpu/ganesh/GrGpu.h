@@ -635,6 +635,9 @@ public:
 
     virtual bool precompileShader(const SkData& key, const SkData& data) { return false; }
 
+    // Starts building the program 'programInfo' needs, if it is not cached, without waiting for it.
+    virtual void startProgram(const GrProgramInfo&) {}
+
 #if defined(GPU_TEST_UTILS)
     /** Check a handle represents an actual texture in the backend API that has not been freed. */
     virtual bool isTestingOnlyBackendTexture(const GrBackendTexture&) const = 0;

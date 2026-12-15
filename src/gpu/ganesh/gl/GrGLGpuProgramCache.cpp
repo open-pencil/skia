@@ -26,11 +26,13 @@ struct GrGLGpu::ProgramCache::Entry {
     Entry(sk_sp<GrGLProgram> program)
         : fProgram(std::move(program)) {}
 
-    Entry(const GrGLPrecompiledProgram& precompiledProgram)
-        : fPrecompiledProgram(precompiledProgram) {}
+    Entry(const GrGLPrecompiledProgram& precompiledProgram, bool started = false)
+        : fPrecompiledProgram(precompiledProgram), fStarted(started) {}
 
     sk_sp<GrGLProgram> fProgram;
     GrGLPrecompiledProgram fPrecompiledProgram;
+    // Compiling without its result read yet, so it may turn out to have failed.
+    bool fStarted = false;
 };
 
 GrGLGpu::ProgramCache::ProgramCache(int runtimeProgramCacheSize)
@@ -94,6 +96,26 @@ sk_sp<GrGLProgram> GrGLGpu::ProgramCache::findOrCreateProgramImpl(GrDirectContex
                                                                   Stats::ProgramCacheResult* stat) {
     *stat = Stats::ProgramCacheResult::kHit;
     std::unique_ptr<Entry>* entry = fMap.find(desc);
+    if (entry && !(*entry)->fProgram && (*entry)->fStarted) {
+        GrGLGpu* gpu = static_cast<GrGLGpu*>(dContext->priv().getGpu());
+        GrGLuint programID = (*entry)->fPrecompiledProgram.fProgramID;
+        GrGLint linked = GR_GL_INIT_ZERO;
+        GR_GL_CALL(gpu->glInterface(), GetProgramiv(programID, GR_GL_LINK_STATUS, &linked));
+        (*entry)->fStarted = false;
+        if (!linked) {
+            // Compile it again in the ordinary way, which reports what is wrong with it.
+            GR_GL_CALL(gpu->glInterface(), DeleteProgram(programID));
+            sk_sp<GrGLProgram> program =
+                    GrGLProgramBuilder::CreateProgram(dContext, desc, programInfo);
+            if (!program) {
+                fMap.remove(desc);
+                fStats.incNumCompilationFailures();
+                return nullptr;
+            }
+            (*entry)->fProgram = std::move(program);
+            return (*entry)->fProgram;
+        }
+    }
     if (entry && !(*entry)->fProgram) {
         // We've pre-compiled the GL program, but don't have the GrGLProgram scaffolding
         const GrGLPrecompiledProgram* precompiledProgram = &((*entry)->fPrecompiledProgram);
@@ -121,6 +143,18 @@ sk_sp<GrGLProgram> GrGLGpu::ProgramCache::findOrCreateProgramImpl(GrDirectContex
     }
 
     return (*entry)->fProgram;
+}
+
+void GrGLGpu::ProgramCache::startProgram(GrDirectContext* dContext,
+                                         const GrProgramInfo& programInfo) {
+    GrProgramDesc desc = dContext->priv().caps()->makeDesc(/*renderTarget*/nullptr, programInfo);
+    if (!desc.isValid() || fMap.find(desc)) {
+        return;
+    }
+    GrGLPrecompiledProgram started;
+    if (GrGLProgramBuilder::StartProgram(dContext, desc, programInfo, &started)) {
+        fMap.insert(desc, std::make_unique<Entry>(started, /*started=*/true));
+    }
 }
 
 bool GrGLGpu::ProgramCache::precompileShader(GrDirectContext* dContext,

@@ -209,6 +209,10 @@ bool GrDrawingManager::flush(SkSpan<GrSurfaceProxy*> proxies,
                            this->executeRenderTasks(&flushState);
     }
     this->removeRenderTasks();
+    if (fContext->priv().options().fStartProgramsBeforeFlush) {
+        // Only the ops just removed used what was allocated while pre-preparing them.
+        fContext->priv().freeRecordTimeAllocator();
+    }
 
     gpu->executeFlushInfo(proxies, access, info, std::move(timerQuery), newState);
 
@@ -255,6 +259,17 @@ bool GrDrawingManager::executeRenderTasks(GrOpFlushState* flushState) {
 #endif
 
     bool anyRenderTasksExecuted = false;
+
+    if (fContext->priv().options().fStartProgramsBeforeFlush) {
+        // Start every program these tasks need before the first draw waits for one, so the driver
+        // builds them side by side. The ops then draw with the program infos made here.
+        fContext->priv().makeRecordTimeAllocator();
+        for (const auto& renderTask : fDAG) {
+            if (renderTask && renderTask->isInstantiated()) {
+                renderTask->prePrepare(fContext);
+            }
+        }
+    }
 
     for (const auto& renderTask : fDAG) {
         if (!renderTask || !renderTask->isInstantiated()) {

@@ -237,6 +237,12 @@ void GrDirectContext::freeGpuResources() {
     fResourceCache->purgeUnlockedResources(GrPurgeResourceOptions::kAllResources);
 }
 
+void GrDirectContext::recordProgramInfo(const GrProgramInfo* programInfo) {
+    if (programInfo && fGpu) {
+        fGpu->startProgram(*programInfo);
+    }
+}
+
 bool GrDirectContext::init() {
     ASSERT_SINGLE_OWNER
     if (!fGpu) {

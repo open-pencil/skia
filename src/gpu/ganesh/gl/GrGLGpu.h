@@ -225,6 +225,10 @@ public:
 
     bool compile(const GrProgramDesc&, const GrProgramInfo&) override;
 
+    void startProgram(const GrProgramInfo& programInfo) override {
+        fProgramCache->startProgram(this->getContext(), programInfo);
+    }
+
     bool precompileShader(const SkData& key, const SkData& data) override {
         return fProgramCache->precompileShader(this->getContext(), key, data);
     }
@@ -487,6 +491,7 @@ private:
                                                const GrProgramInfo&,
                                                Stats::ProgramCacheResult*);
         bool precompileShader(GrDirectContext*, const SkData& key, const SkData& data);
+        void startProgram(GrDirectContext*, const GrProgramInfo&);
 
     private:
         struct Entry;
