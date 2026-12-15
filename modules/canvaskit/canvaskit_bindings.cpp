@@ -289,7 +289,12 @@ sk_sp<GrDirectContext> MakeGrContext() {
     // setup interface.
     auto interface = GrGLInterfaces::MakeWebGL();
     // setup context
-    return GrDirectContexts::MakeGL(interface);
+    GrContextOptions options;
+    // A design page can need several hundred programs. Past the limit, panning back over a part of
+    // it compiles again what was just evicted.
+    options.fRuntimeProgramCacheSize = 2048;
+    options.fStartProgramsBeforeFlush = true;
+    return GrDirectContexts::MakeGL(interface, options);
 }
 
 sk_sp<SkSurface> MakeOnScreenGLSurface(sk_sp<GrDirectContext> dContext,
