@@ -225,6 +225,10 @@ public:
 
     bool compile(const GrProgramDesc&, const GrProgramInfo&) override;
 
+    void startPrograms(SkSpan<const GrProgramInfo* const> programInfos) override {
+        fProgramCache->startPrograms(this->getContext(), programInfos);
+    }
+
     bool precompileShader(const SkData& key, const SkData& data) override {
         return fProgramCache->precompileShader(this->getContext(), key, data);
     }
@@ -487,6 +491,7 @@ private:
                                                const GrProgramInfo&,
                                                Stats::ProgramCacheResult*);
         bool precompileShader(GrDirectContext*, const SkData& key, const SkData& data);
+        void startPrograms(GrDirectContext*, SkSpan<const GrProgramInfo* const>);
 
     private:
         struct Entry;
@@ -502,6 +507,7 @@ private:
             }
         };
 
+        const int fCapacity;
         SkLRUCache<GrProgramDesc, std::unique_ptr<Entry>, DescHash> fMap;
     };
 

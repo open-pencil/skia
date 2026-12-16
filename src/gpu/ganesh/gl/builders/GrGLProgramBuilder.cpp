@@ -428,6 +428,84 @@ sk_sp<GrGLProgram> GrGLProgramBuilder::finalize(const GrGLPrecompiledProgram* pr
     return this->createProgram(programID);
 }
 
+bool GrGLProgramBuilder::StartProgram(GrDirectContext* dContext,
+                                      const GrProgramDesc& desc,
+                                      const GrProgramInfo& programInfo,
+                                      GrGLPrecompiledProgram* started) {
+    TRACE_EVENT0_ALWAYS("skia.shaders", "shader_start");
+    SkAutoLocaleSetter als("C");
+
+    GrGLGpu* glGpu = static_cast<GrGLGpu*>(dContext->priv().getGpu());
+    GrGLProgramBuilder builder(glGpu, desc, programInfo);
+    return builder.emitAndInstallProcs() && builder.start(started);
+}
+
+bool GrGLProgramBuilder::start(GrGLPrecompiledProgram* started) {
+    const GrGLInterface* gl = this->gpu()->glInterface();
+    auto errorHandler = this->gpu()->getContext()->priv().getShaderErrorHandler();
+
+    this->finalizeShaders();
+
+    SkSL::ProgramSettings settings;
+    settings.fSharpenTextures =
+            this->gpu()->getContext()->priv().options().fSharpenMipmappedTextures;
+    settings.fFragColorIsInOut = this->fragColorIsInOut();
+    settings.fForceHighPrecision = fFS.fForceHighPrecision;
+
+    SkSL::Program::Interface interface, unusedInterface;
+    SkSL::NativeShader glsl[kGrShaderTypeCount];
+    if (!skgpu::SkSLToGLSL(this->gpu()->caps()->shaderCaps(),
+                           fFS.fCompilerString,
+                           SkSL::ProgramKind::kFragment,
+                           settings,
+                           &glsl[kFragment_GrShaderType],
+                           &interface,
+                           errorHandler) ||
+        !skgpu::SkSLToGLSL(this->gpu()->caps()->shaderCaps(),
+                           fVS.fCompilerString,
+                           SkSL::ProgramKind::kVertex,
+                           settings,
+                           &glsl[kVertex_GrShaderType],
+                           &unusedInterface,
+                           errorHandler)) {
+        return false;
+    }
+
+    GrGLuint programID;
+    GL_CALL_RET(programID, CreateProgram());
+    if (0 == programID) {
+        return false;
+    }
+
+    SkTDArray<GrGLuint> shaders;
+    for (auto [type, glType] : {std::pair(kFragment_GrShaderType, GR_GL_FRAGMENT_SHADER),
+                                std::pair(kVertex_GrShaderType, GR_GL_VERTEX_SHADER)}) {
+        GrGLuint shaderID;
+        GR_GL_CALL_RET(gl, shaderID, CreateShader(glType));
+        if (0 == shaderID) {
+            cleanup_program(fGpu, programID, shaders);
+            return false;
+        }
+        *shaders.append() = shaderID;
+        const GrGLchar* source = glsl[type].fText.c_str();
+        GrGLint sourceLength = SkToInt(glsl[type].fText.size());
+        GR_GL_CALL(gl, ShaderSource(shaderID, 1, &source, &sourceLength));
+        this->gpu()->pipelineBuilder()->stats()->incShaderCompilations();
+        GR_GL_CALL(gl, CompileShader(shaderID));
+        GR_GL_CALL(gl, AttachShader(programID, shaderID));
+    }
+
+    this->addInputVars(interface);
+    this->computeCountsAndStrides(programID, this->geometryProcessor(), true);
+    this->bindProgramResourceLocations(programID);
+    GL_CALL(LinkProgram(programID));
+    cleanup_shaders(fGpu, shaders);
+
+    started->fProgramID = programID;
+    started->fInterface = interface;
+    return true;
+}
+
 void GrGLProgramBuilder::bindProgramResourceLocations(GrGLuint programID) {
     fUniformHandler.bindUniformLocations(programID, fGpu->glCaps());
 

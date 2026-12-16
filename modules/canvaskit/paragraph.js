@@ -95,6 +95,8 @@
       s['textHeightBehavior'] = s['textHeightBehavior'] || CanvasKit.TextHeightBehavior.All;
       s['textStyle'] = CanvasKit.TextStyle(s['textStyle']);
       s['applyRoundingHack'] = s['applyRoundingHack'] !== false;
+      s['trimLetterSpacing'] = s['trimLetterSpacing'] || false;
+      s['startLongWordsOnNewLine'] = s['startLongWordsOnNewLine'] || false;
       return s;
     };
 

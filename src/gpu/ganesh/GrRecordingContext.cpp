@@ -140,6 +140,17 @@ GrRecordingContext::Arenas GrRecordingContext::OwnedArenas::get() {
     return {fRecordTimeAllocator.get(), fRecordTimeSubRunAllocator.get()};
 }
 
+void GrRecordingContext::OwnedArenas::makeRecordTimeAllocator() {
+    if (!fRecordTimeAllocator) {
+        fRecordTimeAllocator = std::make_unique<SkArenaAlloc>(1024);
+    }
+}
+
+void GrRecordingContext::OwnedArenas::freeRecordTimeAllocator() {
+    SkASSERT(!fDDLRecording);
+    fRecordTimeAllocator.reset();
+}
+
 GrRecordingContext::OwnedArenas&& GrRecordingContext::detachArenas() {
     return std::move(fArenas);
 }

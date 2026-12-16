@@ -49,7 +49,19 @@ struct LineBreakerWithLittleRounding {
 
 // Since we allow cluster clipping when they don't fit
 // we have to work with stretches - parts of clusters
-void TextWrapper::lookAhead(SkScalar maxWidth, Cluster* endOfClusters, bool applyRoundingHack) {
+namespace {
+// OpenPencil: with ParagraphStyle::getTrimLetterSpacing, the spacing after a glyph cluster that
+// ends a line, which the line's fit leaves out; a space ends no line, so it has none.
+SkScalar trailingSpacing(const Cluster* cluster, bool trim) {
+    if (!trim || cluster->isWhitespaceBreak() || cluster->run().isPlaceholder()) {
+        return 0;
+    }
+    return cluster->getHalfLetterSpacing() * 2;
+}
+}  // namespace
+
+void TextWrapper::lookAhead(SkScalar maxWidth, Cluster* endOfClusters, bool applyRoundingHack,
+                            bool trimLetterSpacing, bool startLongWordsOnNewLine) {
 
     reset();
     fEndLine.metrics().clean();
@@ -59,11 +71,25 @@ void TextWrapper::lookAhead(SkScalar maxWidth, Cluster* endOfClusters, bool appl
 
     LineBreakerWithLittleRounding breaker(maxWidth, applyRoundingHack);
     Cluster* nextNonBreakingSpace = nullptr;
+    // OpenPencil: whether the line's words hold a glyph, rather than only the spaces it starts
+    // with, no-break spaces among them.
+    auto wordsHoldGlyphs = [this] {
+        if (fWords.empty()) {
+            return false;
+        }
+        for (auto cluster = fWords.startCluster(); cluster <= fWords.endCluster(); ++cluster) {
+            if (!cluster->isWhitespaceBreak() && !cluster->isIntraWordBreak()) {
+                return true;
+            }
+        }
+        return false;
+    };
     for (auto cluster = fEndLine.endCluster(); cluster < endOfClusters; ++cluster) {
         if (cluster->isHardBreak()) {
         } else if (
                 // TODO: Trying to deal with flutter rounding problem. Must be removed...
-                SkScalar width = fWords.width() + fClusters.width() + cluster->width();
+                SkScalar width = fWords.width() + fClusters.width() + cluster->width() -
+                                 trailingSpacing(cluster, trimLetterSpacing);
                 breaker.breakLine(width)) {
             if (cluster->isWhitespaceBreak()) {
                 // It's the end of the word
@@ -93,8 +119,16 @@ void TextWrapper::lookAhead(SkScalar maxWidth, Cluster* endOfClusters, bool appl
             // Walk further to see if there is a too long word, cluster or glyph
             SkScalar nextWordLength = fClusters.width();
             SkScalar nextShortWordLength = nextWordLength;
+            const Cluster* lastOfWord = nullptr;
             for (auto further = cluster; further != endOfClusters; ++further) {
                 if (further->isSoftBreak() || further->isHardBreak() || further->isWhitespaceBreak()) {
+                    // OpenPencil: a line that breaks at a soft break ends on that cluster, so
+                    // its trimmed fit measures it.
+                    if (trimLetterSpacing && further->isSoftBreak() && !further->isHardBreak() &&
+                        !further->isWhitespaceBreak() && maxWidth != 0) {
+                        nextWordLength += further->width();
+                        lastOfWord = further;
+                    }
                     break;
                 }
                 if (further->run().isPlaceholder()) {
@@ -114,6 +148,10 @@ void TextWrapper::lookAhead(SkScalar maxWidth, Cluster* endOfClusters, bool appl
                 } else {
                     nextWordLength += further->width();
                 }
+                lastOfWord = further;
+            }
+            if (lastOfWord != nullptr && maxWidth != 0) {
+                nextWordLength -= trailingSpacing(lastOfWord, trimLetterSpacing);
             }
             if (nextWordLength > maxWidth) {
                 if (nextNonBreakingSpace != nullptr) {
@@ -134,8 +172,12 @@ void TextWrapper::lookAhead(SkScalar maxWidth, Cluster* endOfClusters, bool appl
                 }
                 // If the word is too long we can break it right now and hope it's enough
                 fMinIntrinsicWidth = std::max(fMinIntrinsicWidth, nextWordLength);
-                if (fClusters.endPos() - fClusters.startPos() > 1 ||
-                    fWords.empty()) {
+                // OpenPencil: with ParagraphStyle::getStartLongWordsOnNewLine, a line that holds
+                // words ends before the long word, which then breaks on a line of its own; spaces
+                // the line starts with stay with the word.
+                if (fWords.empty() ||
+                    (startLongWordsOnNewLine ? !wordsHoldGlyphs()
+                                             : fClusters.endPos() - fClusters.startPos() > 1)) {
                     fTooLongWord = true;
                 } else {
                     // Even if the word is too long there is a very little space on this line.
@@ -143,7 +185,8 @@ void TextWrapper::lookAhead(SkScalar maxWidth, Cluster* endOfClusters, bool appl
                 }
             }
 
-            if (cluster->width() > maxWidth) {
+            if (cluster->width() - trailingSpacing(cluster, trimLetterSpacing) > maxWidth &&
+                (!startLongWordsOnNewLine || !wordsHoldGlyphs())) {
                 fClusters.extend(cluster);
                 fTooLongCluster = true;
                 fTooLongWord = true;
@@ -303,7 +346,9 @@ void TextWrapper::breakTextIntoLines(ParagraphImpl* parent,
     bool needEllipsis = false;
     while (fEndLine.endCluster() != end) {
 
-        this->lookAhead(maxWidth, end, parent->getApplyRoundingHack());
+        this->lookAhead(maxWidth, end, parent->getApplyRoundingHack(),
+                        parent->paragraphStyle().getTrimLetterSpacing(),
+                        parent->paragraphStyle().getStartLongWordsOnNewLine());
 
         auto lastLine = (hasEllipsis && unlimitedLines) || fLineNumber >= maxLines;
         needEllipsis = hasEllipsis && !endlessLine && lastLine;
@@ -399,7 +444,11 @@ void TextWrapper::breakTextIntoLines(ParagraphImpl* parent,
 
         softLineMaxIntrinsicWidth += widthWithSpaces;
 
-        fMaxIntrinsicWidth = std::max(fMaxIntrinsicWidth, softLineMaxIntrinsicWidth);
+        // OpenPencil: a hard line is as wide as its glyphs, without the spacing after its last.
+        SkScalar hardLineTrim = fHardLineBreak || startLine == end
+                ? parent->trailingLetterSpacing(clusters)
+                : 0;
+        fMaxIntrinsicWidth = std::max(fMaxIntrinsicWidth, softLineMaxIntrinsicWidth - hardLineTrim);
         if (fHardLineBreak) {
             softLineMaxIntrinsicWidth = 0;
         }

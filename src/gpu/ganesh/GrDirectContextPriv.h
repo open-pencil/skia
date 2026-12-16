@@ -128,6 +128,13 @@ public:
     GrResourceCache* getResourceCache() { return this->context()->fResourceCache.get(); }
 
     GrGpu* getGpu() { return this->context()->fGpu.get(); }
+
+    // Starts the programs recorded while pre-preparing tasks, whose infos live only until the flush
+    // ends.
+    void startRecordedPrograms() {
+        this->context()->fGpu->startPrograms(this->context()->fFlushProgramInfos);
+        this->context()->fFlushProgramInfos.clear();
+    }
     const GrGpu* getGpu() const { return this->context()->fGpu.get(); }
 
     // This accessor should only ever be called by the GrOpFlushState.

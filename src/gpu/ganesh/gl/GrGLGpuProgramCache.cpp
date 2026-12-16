@@ -10,6 +10,7 @@
 #include "include/private/base/SkAssert.h"
 #include "include/private/gpu/ganesh/GrTypesPriv.h"
 #include "src/core/SkLRUCache.h"
+#include "src/core/SkTHash.h"
 #include "src/gpu/ganesh/GrCaps.h"
 #include "src/gpu/ganesh/GrDirectContextPriv.h"
 #include "src/gpu/ganesh/GrProgramDesc.h"
@@ -29,12 +30,26 @@ struct GrGLGpu::ProgramCache::Entry {
     Entry(const GrGLPrecompiledProgram& precompiledProgram)
         : fPrecompiledProgram(precompiledProgram) {}
 
+    // Takes ownership of a program still compiling, whose result has not been read.
+    Entry(const GrGLPrecompiledProgram& started, const GrGLInterface* gl)
+        : fPrecompiledProgram(started), fStartedOn(gl) {}
+
+    ~Entry() {
+        if (fStartedOn) {
+            GR_GL_CALL(fStartedOn, DeleteProgram(fPrecompiledProgram.fProgramID));
+        }
+    }
+
     sk_sp<GrGLProgram> fProgram;
     GrGLPrecompiledProgram fPrecompiledProgram;
+    // Set while the entry owns a program that was started and not used yet, which may turn out to
+    // have failed to link.
+    const GrGLInterface* fStartedOn = nullptr;
 };
 
 GrGLGpu::ProgramCache::ProgramCache(int runtimeProgramCacheSize)
-    : fMap(runtimeProgramCacheSize) {
+    : fCapacity(runtimeProgramCacheSize)
+    , fMap(runtimeProgramCacheSize) {
 }
 
 GrGLGpu::ProgramCache::~ProgramCache() {}
@@ -44,6 +59,7 @@ void GrGLGpu::ProgramCache::abandon() {
         if ((*e)->fProgram) {
             (*e)->fProgram->abandon();
         }
+        (*e)->fStartedOn = nullptr;
     });
 
     this->reset();
@@ -94,6 +110,26 @@ sk_sp<GrGLProgram> GrGLGpu::ProgramCache::findOrCreateProgramImpl(GrDirectContex
                                                                   Stats::ProgramCacheResult* stat) {
     *stat = Stats::ProgramCacheResult::kHit;
     std::unique_ptr<Entry>* entry = fMap.find(desc);
+    if (entry && !(*entry)->fProgram && (*entry)->fStartedOn) {
+        GrGLGpu* gpu = static_cast<GrGLGpu*>(dContext->priv().getGpu());
+        GrGLuint programID = (*entry)->fPrecompiledProgram.fProgramID;
+        GrGLint linked = GR_GL_INIT_ZERO;
+        GR_GL_CALL(gpu->glInterface(), GetProgramiv(programID, GR_GL_LINK_STATUS, &linked));
+        (*entry)->fStartedOn = nullptr;
+        if (!linked) {
+            // Compile it again in the ordinary way, which reports what is wrong with it.
+            GR_GL_CALL(gpu->glInterface(), DeleteProgram(programID));
+            sk_sp<GrGLProgram> program =
+                    GrGLProgramBuilder::CreateProgram(dContext, desc, programInfo);
+            if (!program) {
+                fMap.remove(desc);
+                fStats.incNumCompilationFailures();
+                return nullptr;
+            }
+            (*entry)->fProgram = std::move(program);
+            return (*entry)->fProgram;
+        }
+    }
     if (entry && !(*entry)->fProgram) {
         // We've pre-compiled the GL program, but don't have the GrGLProgram scaffolding
         const GrGLPrecompiledProgram* precompiledProgram = &((*entry)->fPrecompiledProgram);
@@ -121,6 +157,38 @@ sk_sp<GrGLProgram> GrGLGpu::ProgramCache::findOrCreateProgramImpl(GrDirectContex
     }
 
     return (*entry)->fProgram;
+}
+
+void GrGLGpu::ProgramCache::startPrograms(GrDirectContext* dContext,
+                                          SkSpan<const GrProgramInfo* const> programInfos) {
+    skia_private::THashMap<GrProgramDesc, const GrProgramInfo*, DescHash> needed;
+    for (const GrProgramInfo* programInfo : programInfos) {
+        GrProgramDesc desc =
+                dContext->priv().caps()->makeDesc(/*renderTarget*/nullptr, *programInfo);
+        if (desc.isValid()) {
+            needed.set(desc, programInfo);
+        }
+    }
+    // Starting a program must not evict another this flush needs, which would compile it twice.
+    // Half of the cache is left for the programs not listed here, such as those of text.
+    if (needed.count() > fCapacity / 2) {
+        return;
+    }
+    // Looking every program up first makes the ones already cached the last to be evicted.
+    skia_private::TArray<std::pair<const GrProgramDesc*, const GrProgramInfo*>> missing;
+    needed.foreach([&](const GrProgramDesc& desc, const GrProgramInfo** programInfo) {
+        if (!fMap.find(desc)) {
+            missing.push_back({&desc, *programInfo});
+        }
+    });
+    for (auto [desc, programInfo] : missing) {
+        GrGLPrecompiledProgram started;
+        if (GrGLProgramBuilder::StartProgram(dContext, *desc, *programInfo, &started)) {
+            const GrGLInterface* gl =
+                    static_cast<GrGLGpu*>(dContext->priv().getGpu())->glInterface();
+            fMap.insert(*desc, std::make_unique<Entry>(started, gl));
+        }
+    }
 }
 
 bool GrGLGpu::ProgramCache::precompileShader(GrDirectContext* dContext,

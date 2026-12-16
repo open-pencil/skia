@@ -206,8 +206,9 @@ void DrawAtlasPathOp::onPrePrepare(GrRecordingContext* rContext,
     // DMSAA is not supported on DDL.
     bool usesMSAASurface = writeView.asRenderTargetProxy()->numSamples() > 1;
     this->prepareProgram(*rContext->priv().caps(), rContext->priv().recordTimeAllocator(),
-                         writeView, usesMSAASurface, std::move(*appliedClip), dstProxyView,
-                         renderPassXferBarriers, colorLoadOp);
+                         writeView, usesMSAASurface,
+                         appliedClip ? std::move(*appliedClip) : GrAppliedClip::Disabled(),
+                         dstProxyView, renderPassXferBarriers, colorLoadOp);
     SkASSERT(fProgram);
     rContext->priv().recordProgramInfo(fProgram);
 }

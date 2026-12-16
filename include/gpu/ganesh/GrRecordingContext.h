@@ -149,6 +149,10 @@ protected:
 
         OwnedArenas& operator=(OwnedArenas&&);
 
+        // A direct context allocates at record time only while a flush pre-prepares its tasks.
+        void makeRecordTimeAllocator();
+        void freeRecordTimeAllocator();
+
     private:
         bool fDDLRecording;
         std::unique_ptr<SkArenaAlloc> fRecordTimeAllocator;
