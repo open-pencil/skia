@@ -167,7 +167,8 @@ struct SK_API GrContextOptions {
 
     /**
      * Start compiling all the GPU programs a flush needs before its first draw, rather than one at
-     * a time as each draw waits for its own. Faster where the driver compiles in parallel. GL only.
+     * a time as each draw waits for its own. Faster where the driver compiles in parallel. GL only,
+     * and only without a persistent cache, which programs started this way would bypass.
      */
     bool fStartProgramsBeforeFlush = false;
 

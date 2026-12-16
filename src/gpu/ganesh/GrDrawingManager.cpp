@@ -96,7 +96,9 @@ void GrDrawingManager::freeGpuResources() {
 
 static bool starts_programs_before_flush(GrRecordingContext* context) {
     return context->priv().options().fStartProgramsBeforeFlush &&
-           context->backend() == GrBackendApi::kOpenGL;
+           context->backend() == GrBackendApi::kOpenGL &&
+           // A started program is neither read from a persistent cache nor stored in it.
+           !context->priv().options().fPersistentCache;
 }
 
 // MDB TODO: make use of the 'proxies' parameter.
