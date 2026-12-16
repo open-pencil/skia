@@ -954,6 +954,11 @@ protected:
 
     GrDirectContext* asDirectContext() override { return this; }
 
+    void recordProgramInfo(const GrProgramInfo*) override;
+
+    // The programs the tasks being pre-prepared need, until a flush starts them.
+    skia_private::TArray<const GrProgramInfo*> fFlushProgramInfos;
+
 private:
     // This call will make sure out work on the GPU is finished and will execute any outstanding
     // asynchronous work (e.g. calling finished procs, freeing resources, etc.) related to the
