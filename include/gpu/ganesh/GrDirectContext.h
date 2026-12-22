@@ -457,6 +457,17 @@ public:
      */
     void flushAndSubmit(SkSurface* surface, GrSyncCpu sync = GrSyncCpu::kNo);
 
+    /** Flushes and submits as flushAndSubmit does and returns true, unless that would wait for GPU
+     *  programs to compile. Then it starts compiling them, sets the work recorded so far aside, and
+     *  returns false; calling it again with the same surface flushes that work once its programs are
+     *  built. Work that reads or draws over what was set aside, or a flush of the surface or of the
+     *  whole context, flushes it first, waiting for its programs.
+     *
+     *  Only waits less than flushAndSubmit on GL with fStartProgramsBeforeFlush and
+     *  KHR_parallel_shader_compile.
+     */
+    bool tryFlushAndSubmit(SkSurface* surface);
+
     /**
      * Flushes the given surface with the default GrFlushInfo.
      *

@@ -160,7 +160,8 @@ sk_sp<GrGLProgram> GrGLGpu::ProgramCache::findOrCreateProgramImpl(GrDirectContex
 }
 
 void GrGLGpu::ProgramCache::startPrograms(GrDirectContext* dContext,
-                                          SkSpan<const GrProgramInfo* const> programInfos) {
+                                          SkSpan<const GrProgramInfo* const> programInfos,
+                                          skia_private::TArray<GrProgramDesc>* compiling) {
     skia_private::THashMap<GrProgramDesc, const GrProgramInfo*, DescHash> needed;
     for (const GrProgramInfo* programInfo : programInfos) {
         GrProgramDesc desc =
@@ -189,6 +190,26 @@ void GrGLGpu::ProgramCache::startPrograms(GrDirectContext* dContext,
             fMap.insert(*desc, std::make_unique<Entry>(started, gl));
         }
     }
+    if (compiling) {
+        needed.foreach([&](const GrProgramDesc& desc, const GrProgramInfo**) {
+            if (this->isCompiling(desc)) {
+                compiling->push_back(desc);
+            }
+        });
+    }
+}
+
+bool GrGLGpu::ProgramCache::isCompiling(const GrProgramDesc& desc) {
+    std::unique_ptr<Entry>* entry = fMap.find(desc);
+    if (!entry || !(*entry)->fStartedOn) {
+        return false;
+    }
+    // COMPLETION_STATUS_KHR, which unlike the link status does not wait for the program.
+    static constexpr GrGLenum kCompletionStatus = 0x91B1;
+    GrGLint complete = 1;
+    GR_GL_CALL((*entry)->fStartedOn,
+               GetProgramiv((*entry)->fPrecompiledProgram.fProgramID, kCompletionStatus, &complete));
+    return !complete;
 }
 
 bool GrGLGpu::ProgramCache::precompileShader(GrDirectContext* dContext,

@@ -152,6 +152,9 @@ protected:
         // A direct context allocates at record time only while a flush pre-prepares its tasks.
         void makeRecordTimeAllocator();
         void freeRecordTimeAllocator();
+        void swapRecordTimeAllocator(std::unique_ptr<SkArenaAlloc>* that) {
+            fRecordTimeAllocator.swap(*that);
+        }
 
     private:
         bool fDDLRecording;
