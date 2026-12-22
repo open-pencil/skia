@@ -205,14 +205,14 @@ private:
         // atlas.
     }
 
+    // Records the program the op draws with if the atlas gains no page before then. Only a direct
+    // context has the atlas.
     void onPrePrepareDraws(GrRecordingContext*,
                            const GrSurfaceProxyView& writeView,
                            GrAppliedClip*,
                            const GrDstProxyView&,
                            GrXferBarrierFlags renderPassXferBarriers,
-                           GrLoadOp colorLoadOp) override {
-        // TODO [PI]: implement
-    }
+                           GrLoadOp colorLoadOp) override;
 
     void onPrepareDraws(GrMeshDrawTarget*) override;
     void onExecute(GrOpFlushState*, const SkRect& chainBounds) override;
@@ -263,6 +263,12 @@ private:
 
     CombineResult onCombineIfPossible(GrOp* t, SkArenaAlloc*, const GrCaps& caps) override;
 
+    // Null when the op needs local coordinates its matrix cannot give.
+    GrGeometryProcessor* makeGeometryProcessor(SkArenaAlloc*,
+                                               const GrShaderCaps&,
+                                               const GrSurfaceProxyView* views,
+                                               unsigned int numActiveViews) const;
+
 #if !defined(SK_DISABLE_SDF_TEXT)
     GrGeometryProcessor* setupDfProcessor(SkArenaAlloc*,
                                           const GrShaderCaps&,
@@ -295,6 +301,9 @@ private:
 
     Geometry* fHead{nullptr};
     Geometry** fTail{&fHead};
+
+    // Made with the processors when the op is pre-prepared.
+    const GrPipeline* fPipeline{nullptr};
 
     using INHERITED = GrMeshDrawOp;
 };
