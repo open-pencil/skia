@@ -231,7 +231,17 @@ private:
     // if given.
     void startPrograms(skia_private::TArray<GrProgramDesc>* compiling);
 
+    // Whether a recorded task uses the proxy.
+    bool isUsed(GrSurfaceProxy*) const;
+    // Whether a flush of the proxies has nothing to do.
+    bool canSkipFlush(SkSpan<GrSurfaceProxy*> proxies,
+                      SkSurfaces::BackendSurfaceAccess access,
+                      const GrFlushInfo&,
+                      const skgpu::MutableTextureState* newState) const;
+
     HeldTasks* findHeld(GrSurfaceProxy*) const;
+    // Has held tasks that draw to the proxy flushed before the recorded ones.
+    void needHeld(uint32_t proxyID) const;
     bool isCompiling(HeldTasks*);
     void flushHeld(HeldTasks*);
     // Trades the recorded tasks, and all that goes with them, for held ones.

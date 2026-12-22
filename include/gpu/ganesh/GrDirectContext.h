@@ -464,7 +464,10 @@ public:
      *  whole context, flushes it first, waiting for its programs.
      *
      *  Only waits less than flushAndSubmit on GL with fStartProgramsBeforeFlush and
-     *  KHR_parallel_shader_compile.
+     *  KHR_parallel_shader_compile. It may still wait when the work needs more than half of the
+     *  programs the cache can hold, or when the cache evicted one of them since.
+     *
+     *  The context keeps work set aside until it is flushed, even once the surface is gone.
      */
     bool tryFlushAndSubmit(SkSurface* surface);
 

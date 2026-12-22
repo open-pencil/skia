@@ -3093,6 +3093,7 @@ export interface Surface extends EmbindObject<"Surface"> {
      * starts compiling them, sets the queued draws aside, and returns false. Call it again later,
      * such as on the next frame, to flush them once the programs are built; until then draw nothing
      * into the surface. Drawing into it, reading it, or drawing an image of it waits for them.
+     * The context keeps those draws until they are flushed, even once the surface is deleted.
      * Always flushes where the browser lacks KHR_parallel_shader_compile, or on a CPU surface.
      */
     tryFlush(): boolean;

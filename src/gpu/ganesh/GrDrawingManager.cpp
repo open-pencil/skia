@@ -189,8 +189,15 @@ bool GrDrawingManager::tryFlush(GrSurfaceProxy* proxy) {
     if (fFlushing || this->wasAbandoned()) {
         return flushNow();
     }
-    if (HeldTasks* held = this->findHeld(proxy)) {
-        return this->isCompiling(held) ? false : flushNow();
+    // Only these are flushed: tasks recorded since may need programs that are not built.
+    while (HeldTasks* held = this->findHeld(proxy)) {
+        if (this->isCompiling(held)) {
+            return false;
+        }
+        this->flushHeld(held);
+    }
+    if (!this->isUsed(proxy)) {
+        return true;
     }
     if (!starts_programs_before_flush(fContext) ||
         !fContext->asDirectContext()->priv().getGpu()->canPollPrograms()) {
@@ -231,6 +238,24 @@ void GrDrawingManager::startPrograms(TArray<GrProgramDesc>* compiling) {
     fContext->asDirectContext()->priv().startRecordedPrograms(compiling);
 }
 
+bool GrDrawingManager::isUsed(GrSurfaceProxy* proxy) const {
+    return std::any_of(fDAG.begin(), fDAG.end(), [proxy](const auto& task) {
+        return task && task->isUsed(proxy);
+    });
+}
+
+bool GrDrawingManager::canSkipFlush(SkSpan<GrSurfaceProxy*> proxies,
+                                    SkSurfaces::BackendSurfaceAccess access,
+                                    const GrFlushInfo& info,
+                                    const skgpu::MutableTextureState* newState) const {
+    // As of now we only short-circuit if we got an explicit list of surfaces to flush.
+    return !proxies.empty() && !info.fNumSemaphores && !info.fFinishedProc &&
+           access == SkSurfaces::BackendSurfaceAccess::kNoAccess && !newState &&
+           std::none_of(proxies.begin(), proxies.end(), [this](GrSurfaceProxy* proxy) {
+               return this->isUsed(proxy);
+           });
+}
+
 bool GrDrawingManager::flush(SkSpan<GrSurfaceProxy*> proxies,
                              SkSurfaces::BackendSurfaceAccess access,
                              const GrFlushInfo& info,
@@ -246,8 +271,10 @@ bool GrDrawingManager::flush(SkSpan<GrSurfaceProxy*> proxies,
                 this->flushHeld(held);
             }
         }
-        while (!fNeeded.empty()) {
-            this->flushHeld(fNeeded.back());
+        if (!this->canSkipFlush(proxies, access, info, newState)) {
+            while (!fNeeded.empty()) {
+                this->flushHeld(fNeeded.back());
+            }
         }
     }
     return this->flushRecorded(proxies, access, info, newState);
@@ -272,21 +299,11 @@ bool GrDrawingManager::flushRecorded(SkSpan<GrSurfaceProxy*> proxies,
 
     SkDEBUGCODE(this->validate());
 
-    // As of now we only short-circuit if we got an explicit list of surfaces to flush.
-    if (!proxies.empty() && !info.fNumSemaphores && !info.fFinishedProc &&
-        access == SkSurfaces::BackendSurfaceAccess::kNoAccess && !newState) {
-        bool allUnused = std::all_of(proxies.begin(), proxies.end(), [&](GrSurfaceProxy* proxy) {
-            bool used = std::any_of(fDAG.begin(), fDAG.end(), [&](auto& task) {
-                return task && task->isUsed(proxy);
-            });
-            return !used;
-        });
-        if (allUnused) {
-            if (info.fSubmittedProc) {
-                info.fSubmittedProc(info.fSubmittedContext, true);
-            }
-            return false;
+    if (this->canSkipFlush(proxies, access, info, newState)) {
+        if (info.fSubmittedProc) {
+            info.fSubmittedProc(info.fSubmittedContext, true);
         }
+        return false;
     }
 
     auto dContext = fContext->asDirectContext();
@@ -740,6 +757,8 @@ void GrDrawingManager::setLastRenderTask(const GrSurfaceProxy* proxy, GrRenderTa
 #endif
     uint32_t key = proxy->uniqueID().asUInt();
     if (task) {
+        // A held task that draws to the proxy goes before this one.
+        this->needHeld(key);
         fLastRenderTasks.set(key, task);
     } else if (fLastRenderTasks.find(key)) {
         fLastRenderTasks.remove(key);
@@ -753,13 +772,17 @@ GrRenderTask* GrDrawingManager::getLastRenderTask(const GrSurfaceProxy* proxy) c
     }
     // The caller is about to use what a held task draws, so that is flushed first. It is not
     // returned: tasks only depend on others flushed with them.
+    this->needHeld(key);
+    return nullptr;
+}
+
+void GrDrawingManager::needHeld(uint32_t proxyID) const {
     for (const auto& held : fHeld) {
-        if (held->fLastRenderTasks.find(key) &&
+        if (held->fLastRenderTasks.find(proxyID) &&
             std::find(fNeeded.begin(), fNeeded.end(), held.get()) == fNeeded.end()) {
             fNeeded.push_back(held.get());
         }
     }
-    return nullptr;
 }
 
 skgpu::ganesh::OpsTask* GrDrawingManager::getLastOpsTask(const GrSurfaceProxy* proxy) const {

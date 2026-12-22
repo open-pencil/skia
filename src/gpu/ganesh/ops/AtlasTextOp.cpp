@@ -379,7 +379,12 @@ void AtlasTextOp::Geometry::fillVertexData(void *dst, int offset, int count) con
 }
 
 void AtlasTextOp::visitProxies(const GrVisitProxyFunc& func) const {
-    fProcessors.visitProxies(func);
+    if (fPipeline) {
+        // Pre-preparing moved the processors here.
+        fPipeline->visitProxies(func);
+    } else {
+        fProcessors.visitProxies(func);
+    }
 }
 
 #if defined(GPU_TEST_UTILS)
