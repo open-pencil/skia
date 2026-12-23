@@ -465,8 +465,9 @@ public:
      *
      *  Only waits less than flushAndSubmit on GL with fStartProgramsBeforeFlush and
      *  KHR_parallel_shader_compile. It may still wait when the work needs more than half of the
-     *  programs the cache can hold, when the cache evicted one of them since, or when text needs
-     *  another atlas page, which changes its program.
+     *  programs the cache can hold, when the cache evicted one of them since, when text needs
+     *  another atlas page, which changes its program, or when a deferred display list was drawn, to
+     *  any surface, since the last flush.
      *
      *  The context keeps work set aside until it is flushed, even once the surface is gone.
      *
