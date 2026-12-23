@@ -518,6 +518,7 @@ ganesh_tests_sources = [
 ganesh_gl_tests_sources = [
   "$_tests/EGLImageTest.cpp",
   "$_tests/GrGLExtensionsTest.cpp",
+  "$_tests/GrTryFlushTest.cpp",
   "$_tests/RectangleTextureTest.cpp",
   "$_tests/TextureBindingsResetTest.cpp",
 ]

@@ -194,9 +194,13 @@ public:
 
     // Has tasks that use 'standIn', which takes its texture from 'drawn' once that has one, depend
     // on the task that draws 'drawn'.
-    void linkStandIn(GrSurfaceProxy* standIn, const GrSurfaceProxy* drawn) {
-        this->setLastRenderTask(standIn, this->getLastRenderTask(drawn));
-    }
+    void linkStandIn(GrSurfaceProxy* standIn, const GrSurfaceProxy* drawn);
+
+    // Has the held tasks that draw to the proxy flushed before those recorded now, one of which is
+    // about to read it. They are not dependencies: tasks only depend on others flushed with them.
+    void needHeldWriter(const GrSurfaceProxy*);
+    // The same for held tasks that draw to the proxy or read it, as a task is about to draw to it.
+    void needHeldUsers(GrSurfaceProxy*);
 
     void moveRenderTasksToDDL(GrDeferredDisplayList* ddl);
     void createDDLTask(sk_sp<const GrDeferredDisplayList>,
@@ -241,7 +245,7 @@ private:
 
     HeldTasks* findHeld(GrSurfaceProxy*) const;
     // Has held tasks flushed before the recorded ones.
-    void needHeld(HeldTasks*) const;
+    void needHeld(HeldTasks*);
     bool isCompiling(HeldTasks*);
     void flushHeld(HeldTasks*);
     // Trades the recorded tasks, and all that goes with them, for held ones.
@@ -309,10 +313,10 @@ private:
             GrHashMapWithCache<uint32_t, GrRenderTask*, SurfaceIDKeyTraits, GrCheapHash>;
     LastRenderTasks fLastRenderTasks;
 
-    // Tasks waiting for their programs, and those among them the recorded tasks need flushed first,
-    // which looking a proxy's last task up finds out.
+    // Tasks waiting for their programs, and those among them the recorded tasks need flushed first.
     std::vector<std::unique_ptr<HeldTasks>> fHeld;
-    mutable std::vector<HeldTasks*>         fNeeded;
+    std::vector<HeldTasks*>                 fNeeded;
+    bool                                    fReplaysDDL = false;
 };
 
 #endif

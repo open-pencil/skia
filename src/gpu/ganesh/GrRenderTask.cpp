@@ -142,6 +142,7 @@ void GrRenderTask::addDependency(GrDrawingManager* drawingMgr,
     // If it is still receiving dependencies, this GrRenderTask shouldn't be closed
     SkASSERT(!this->isClosed());
 
+    drawingMgr->needHeldWriter(dependedOn);
     GrRenderTask* dependedOnTask = drawingMgr->getLastRenderTask(dependedOn);
 
     if (dependedOnTask == this) {
