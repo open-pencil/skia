@@ -469,8 +469,10 @@ public:
      *  another atlas page, which changes its program.
      *
      *  The context keeps work set aside until it is flushed, even once the surface is gone.
+     *
+     *  True means that no work of the surface is left to flush, as when the context was abandoned.
      */
-    bool tryFlushAndSubmit(SkSurface* surface);
+    [[nodiscard]] bool tryFlushAndSubmit(SkSurface* surface);
 
     /**
      * Flushes the given surface with the default GrFlushInfo.

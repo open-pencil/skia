@@ -120,6 +120,7 @@ struct GrDrawingManager::HeldTasks {
     std::unique_ptr<SkArenaAlloc>                     fArena;
     TArray<GrProgramDesc>                             fCompiling;
     std::vector<HeldTasks*>                           fNeeded;
+    bool                                              fReplaysDDL = false;
 };
 
 void GrDrawingManager::swapRecorded(HeldTasks* held) {
@@ -128,6 +129,7 @@ void GrDrawingManager::swapRecorded(HeldTasks* held) {
     std::swap(fActiveOpsTask, held->fActiveOpsTask);
     fLastRenderTasks.swap(held->fLastRenderTasks);
     fNeeded.swap(held->fNeeded);
+    std::swap(fReplaysDDL, held->fReplaysDDL);
     if (fPathRendererChain && fPathRendererChain->getAtlasPathRenderer()) {
         fPathRendererChain->getAtlasPathRenderer()->swapPendingAtlases(&held->fAtlases);
     }
@@ -203,7 +205,9 @@ bool GrDrawingManager::tryFlush(GrSurfaceProxy* proxy) {
     if (!this->isUsed(proxy)) {
         return true;
     }
-    if (!starts_programs_before_flush(fContext) ||
+    // What a replayed display list draws to is not among the targets of its tasks, so work recorded
+    // later could not tell that it needs the list flushed first.
+    if (fReplaysDDL || !starts_programs_before_flush(fContext) ||
         !fContext->asDirectContext()->priv().getGpu()->canPollPrograms()) {
         return flushNow();
     }
@@ -511,6 +515,7 @@ void GrDrawingManager::removeRenderTasks() {
     fDAG.clear();
     fReorderBlockerTaskIndices.clear();
     fLastRenderTasks.reset();
+    fReplaysDDL = false;
 }
 
 void GrDrawingManager::sortTasks() {
@@ -760,12 +765,7 @@ void GrDrawingManager::setLastRenderTask(GrSurfaceProxy* proxy, GrRenderTask* ta
 #endif
     uint32_t key = proxy->uniqueID().asUInt();
     if (task) {
-        // A held task that draws to the proxy, or reads what it holds now, goes before this one.
-        for (const auto& held : fHeld) {
-            if (is_used(held->fDAG, proxy)) {
-                this->needHeld(held.get());
-            }
-        }
+        this->needHeldUsers(proxy);
         fLastRenderTasks.set(key, task);
     } else if (fLastRenderTasks.find(key)) {
         fLastRenderTasks.remove(key);
@@ -777,17 +777,32 @@ GrRenderTask* GrDrawingManager::getLastRenderTask(const GrSurfaceProxy* proxy) c
     if (auto entry = fLastRenderTasks.find(key)) {
         return *entry;
     }
-    // The caller is about to use what a held task draws, so that is flushed first. It is not
-    // returned: tasks only depend on others flushed with them.
+    return nullptr;
+}
+
+void GrDrawingManager::needHeldWriter(const GrSurfaceProxy* proxy) {
+    const uint32_t key = proxy->uniqueID().asUInt();
     for (const auto& held : fHeld) {
         if (held->fLastRenderTasks.find(key)) {
             this->needHeld(held.get());
         }
     }
-    return nullptr;
 }
 
-void GrDrawingManager::needHeld(HeldTasks* held) const {
+void GrDrawingManager::needHeldUsers(GrSurfaceProxy* proxy) {
+    for (const auto& held : fHeld) {
+        if (is_used(held->fDAG, proxy)) {
+            this->needHeld(held.get());
+        }
+    }
+}
+
+void GrDrawingManager::linkStandIn(GrSurfaceProxy* standIn, const GrSurfaceProxy* drawn) {
+    this->needHeldWriter(drawn);
+    this->setLastRenderTask(standIn, this->getLastRenderTask(drawn));
+}
+
+void GrDrawingManager::needHeld(HeldTasks* held) {
     if (std::find(fNeeded.begin(), fNeeded.end(), held) == fNeeded.end()) {
         fNeeded.push_back(held);
     }
@@ -848,6 +863,9 @@ void GrDrawingManager::createDDLTask(sk_sp<const GrDeferredDisplayList> ddl,
     if (newTextureProxy && skgpu::Mipmapped::kYes == newTextureProxy->mipmapped()) {
         newTextureProxy->markMipmapsDirty();
     }
+
+    fReplaysDDL = true;
+    this->needHeldUsers(newDest.get());
 
     // Here we jam the proxy that backs the current replay SkSurface into the LazyProxyData.
     // The lazy proxy that references it (in the DDL opsTasks) will then steal its GrTexture.
