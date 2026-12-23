@@ -190,11 +190,11 @@ public:
 
     GrRenderTask* getLastRenderTask(const GrSurfaceProxy*) const;
     skgpu::ganesh::OpsTask* getLastOpsTask(const GrSurfaceProxy*) const;
-    void setLastRenderTask(const GrSurfaceProxy*, GrRenderTask*);
+    void setLastRenderTask(GrSurfaceProxy*, GrRenderTask*);
 
     // Has tasks that use 'standIn', which takes its texture from 'drawn' once that has one, depend
     // on the task that draws 'drawn'.
-    void linkStandIn(const GrSurfaceProxy* standIn, const GrSurfaceProxy* drawn) {
+    void linkStandIn(GrSurfaceProxy* standIn, const GrSurfaceProxy* drawn) {
         this->setLastRenderTask(standIn, this->getLastRenderTask(drawn));
     }
 
@@ -240,8 +240,8 @@ private:
                       const skgpu::MutableTextureState* newState) const;
 
     HeldTasks* findHeld(GrSurfaceProxy*) const;
-    // Has held tasks that draw to the proxy flushed before the recorded ones.
-    void needHeld(uint32_t proxyID) const;
+    // Has held tasks flushed before the recorded ones.
+    void needHeld(HeldTasks*) const;
     bool isCompiling(HeldTasks*);
     void flushHeld(HeldTasks*);
     // Trades the recorded tasks, and all that goes with them, for held ones.

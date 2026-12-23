@@ -917,7 +917,10 @@ void OpsTask::gatherProxyIntervals(GrResourceAllocator* alloc) const {
     }
 
     for (int i = 0; i < fDeferredProxies.size(); ++i) {
-        SkASSERT(!fDeferredProxies[i]->isInstantiated());
+        if (fDeferredProxies[i]->isInstantiated()) {
+            // Tasks recorded after these were held share the proxy, and were flushed first.
+            continue;
+        }
         // We give all the deferred proxies a write usage at the very start of flushing. This
         // locks them out of being reused for the entire flush until they are read - and then
         // they can be recycled. This is a bit unfortunate because a flush can proceed in waves
