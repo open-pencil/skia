@@ -245,17 +245,17 @@ bool AtlasPathRenderer::addPathToAtlas(GrRecordingContext* rContext,
     AtlasPathKey atlasPathKey;
     if (!path.isVolatile()) {
         atlasPathKey.set(viewMatrix, path);
-        if (const SkIPoint16* existingLocation = fAtlasPathCache.find(atlasPathKey)) {
+        if (const SkIPoint16* existingLocation = fPending.fPathCache.find(atlasPathKey)) {
             *locationInAtlas = *existingLocation;
             return true;
         }
     }
 
-    if (fAtlasRenderTasks.empty() ||
-        !fAtlasRenderTasks.back()->addPath(viewMatrix, path, devIBounds->topLeft(), widthInAtlas,
+    if (fPending.fRenderTasks.empty() ||
+        !fPending.fRenderTasks.back()->addPath(viewMatrix, path, devIBounds->topLeft(), widthInAtlas,
                                            heightInAtlas, *transposedInAtlas, locationInAtlas)) {
         // We either don't have an atlas yet or the current one is full. Try to replace it.
-        auto currentAtlasTask = (!fAtlasRenderTasks.empty()) ? fAtlasRenderTasks.back().get()
+        auto currentAtlasTask = (!fPending.fRenderTasks.empty()) ? fPending.fRenderTasks.back().get()
                                                              : nullptr;
         if (currentAtlasTask &&
             drawRefsAtlasCallback &&
@@ -275,23 +275,23 @@ bool AtlasPathRenderer::addPathToAtlas(GrRecordingContext* rContext,
         rContext->priv().drawingManager()->addAtlasTask(newAtlasTask, currentAtlasTask);
         SkAssertResult(newAtlasTask->addPath(viewMatrix, path, devIBounds->topLeft(), widthInAtlas,
                                              heightInAtlas, *transposedInAtlas, locationInAtlas));
-        fAtlasRenderTasks.push_back(std::move(newAtlasTask));
-        fAtlasPathCache.reset();
+        fPending.fRenderTasks.push_back(std::move(newAtlasTask));
+        fPending.fPathCache.reset();
     }
 
     // Remember this path's location in the atlas, in case it gets drawn again.
     if (!path.isVolatile()) {
-        fAtlasPathCache.set(atlasPathKey, *locationInAtlas);
+        fPending.fPathCache.set(atlasPathKey, *locationInAtlas);
     }
     return true;
 }
 
 PathRenderer::CanDrawPath AtlasPathRenderer::onCanDrawPath(const CanDrawPathArgs& args) const {
 #ifdef SK_DEBUG
-    if (!fAtlasRenderTasks.empty()) {
+    if (!fPending.fRenderTasks.empty()) {
         // args.fPaint should NEVER reference our current atlas. If it does, it means somebody
         // intercepted a clip FP meant for a different op and will cause rendering artifacts.
-        const GrSurfaceProxy* atlasProxy = fAtlasRenderTasks.back()->atlasProxy();
+        const GrSurfaceProxy* atlasProxy = fPending.fRenderTasks.back()->atlasProxy();
         SkASSERT(!refs_atlas(args.fPaint->getColorFragmentProcessor(), atlasProxy));
         SkASSERT(!refs_atlas(args.fPaint->getCoverageFragmentProcessor(), atlasProxy));
     }
@@ -349,7 +349,7 @@ bool AtlasPathRenderer::onDrawPath(const DrawPathArgs& args) {
                                           fillBounds, *args.fViewMatrix,
                                           std::move(args.fPaint), locationInAtlas,
                                           devIBounds, transposedInAtlas,
-                                          fAtlasRenderTasks.back()->readView(caps),
+                                          fPending.fRenderTasks.back()->readView(caps),
                                           args.fShape->inverseFilled());
     args.fSurfaceDrawContext->addDrawOp(args.fClip, std::move(op));
     return true;
@@ -417,20 +417,20 @@ GrFPResult AtlasPathRenderer::makeAtlasClipEffect(const SurfaceDrawContext* sdc,
         // ever changes.
         SkASSERT(path.isInverseFillType());
     }
-    GrSurfaceProxyView atlasView = fAtlasRenderTasks.back()->readView(*sdc->caps());
+    GrSurfaceProxyView atlasView = fPending.fRenderTasks.back()->readView(*sdc->caps());
     return GrFPSuccess(std::make_unique<GrModulateAtlasCoverageEffect>(flags, std::move(inputFP),
                                                                        std::move(atlasView),
                                                                        atlasMatrix, devIBounds));
 }
 
 bool AtlasPathRenderer::preFlush(GrOnFlushResourceProvider* onFlushRP) {
-    if (fAtlasRenderTasks.empty()) {
-        SkASSERT(fAtlasPathCache.count() == 0);
+    if (fPending.fRenderTasks.empty()) {
+        SkASSERT(fPending.fPathCache.count() == 0);
         return true;
     }
 
     // Verify the atlases can all share the same texture.
-    SkDEBUGCODE(validate_atlas_dependencies(fAtlasRenderTasks);)
+    SkDEBUGCODE(validate_atlas_dependencies(fPending.fRenderTasks);)
 
     bool successful;
 
@@ -444,18 +444,18 @@ bool AtlasPathRenderer::preFlush(GrOnFlushResourceProvider* onFlushRP) {
         // improved. Please see skbug.com/40044379.
 
         // Instantiate the first atlas.
-        successful = fAtlasRenderTasks[0]->instantiate(onFlushRP);
+        successful = fPending.fRenderTasks[0]->instantiate(onFlushRP);
 
         // Instantiate the remaining atlases.
-        GrTexture* firstAtlas = fAtlasRenderTasks[0]->atlasProxy()->peekTexture();
+        GrTexture* firstAtlas = fPending.fRenderTasks[0]->atlasProxy()->peekTexture();
         SkASSERT(firstAtlas);
-        for (int i = 1; successful && i < fAtlasRenderTasks.size(); ++i) {
-            auto atlasTask = fAtlasRenderTasks[i].get();
+        for (int i = 1; successful && i < fPending.fRenderTasks.size(); ++i) {
+            auto atlasTask = fPending.fRenderTasks[i].get();
             if (atlasTask->atlasProxy()->backingStoreDimensions() == firstAtlas->dimensions()) {
                 successful &= atlasTask->instantiate(onFlushRP, sk_ref_sp(firstAtlas));
             } else {
                 // The atlases are expected to all be full size except possibly the final one.
-                SkASSERT(i == fAtlasRenderTasks.size() - 1);
+                SkASSERT(i == fPending.fRenderTasks.size() - 1);
                 SkASSERT(atlasTask->atlasProxy()->backingStoreDimensions().area() <
                          firstAtlas->dimensions().area());
                 // TODO: Recycle the larger atlas texture anyway?
@@ -465,8 +465,8 @@ bool AtlasPathRenderer::preFlush(GrOnFlushResourceProvider* onFlushRP) {
     }
 
     // Reset all atlas data.
-    fAtlasRenderTasks.clear();
-    fAtlasPathCache.reset();
+    fPending.fRenderTasks.clear();
+    fPending.fPathCache.reset();
     return successful;
 }
 

@@ -64,6 +64,14 @@ public:
 
     static bool PrecompileProgram(GrDirectContext*, GrGLPrecompiledProgram*, const SkData&);
 
+    /** Starts compiling and linking a program without asking for the result, so drivers that
+     * compile in parallel can build several at once. Passing `started` to CreateProgram finishes it.
+     */
+    static bool StartProgram(GrDirectContext*,
+                             const GrProgramDesc&,
+                             const GrProgramInfo&,
+                             GrGLPrecompiledProgram* started);
+
     const GrCaps* caps() const override;
 
     GrGLGpu* gpu() const { return fGpu; }
@@ -88,6 +96,7 @@ private:
                             bool isSkSL,
                             SkSL::ProgramSettings* settings);
     sk_sp<GrGLProgram> finalize(const GrGLPrecompiledProgram*);
+    bool start(GrGLPrecompiledProgram* started);
     void bindProgramResourceLocations(GrGLuint programID);
     void resolveProgramResourceLocations(GrGLuint programID, bool force);
 

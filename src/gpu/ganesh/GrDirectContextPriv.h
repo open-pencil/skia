@@ -17,6 +17,7 @@
 #include "include/private/base/SkAssert.h"
 #include "include/private/base/SkTArray.h"
 #include "src/gpu/ganesh/GrGpu.h"
+#include "src/gpu/ganesh/GrProgramDesc.h"
 #include "src/gpu/ganesh/GrRecordingContextPriv.h"
 
 #include <cstddef>
@@ -28,7 +29,6 @@ class GrClientMappedBufferManager;
 class GrDeferredDisplayList;
 class GrFragmentProcessor;
 class GrOnFlushCallbackObject;
-class GrProgramDesc;
 class GrProgramInfo;
 class GrRenderTargetProxy;
 class GrResourceCache;
@@ -128,6 +128,14 @@ public:
     GrResourceCache* getResourceCache() { return this->context()->fResourceCache.get(); }
 
     GrGpu* getGpu() { return this->context()->fGpu.get(); }
+
+    // Starts the programs recorded while pre-preparing tasks, whose infos live only until the flush
+    // ends.
+    // Adds the programs that are still compiling to 'compiling', if given.
+    void startRecordedPrograms(skia_private::TArray<GrProgramDesc>* compiling = nullptr) {
+        this->context()->fGpu->startPrograms(this->context()->fFlushProgramInfos, compiling);
+        this->context()->fFlushProgramInfos.clear();
+    }
     const GrGpu* getGpu() const { return this->context()->fGpu.get(); }
 
     // This accessor should only ever be called by the GrOpFlushState.

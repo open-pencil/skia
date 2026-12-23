@@ -39,6 +39,7 @@ CanvasKitInit({locateFile: (file: string) => '/node_modules/canvaskit/bin/' + fi
     maskFilterTests(CK);
     matrixTests(CK);
     paintTests(CK);
+    pdfDocumentTests(CK);
     paragraphTests(CK);
     paragraphBuilderTests(CK);
     pathEffectTests(CK);
@@ -350,6 +351,13 @@ function imageFilterTests(CK: CanvasKit, colorFilter?: ColorFilter, img?: Image,
     let filter16 = imgf.MakeOffset(5, 3, null); // $ExpectType ImageFilter
     filter16 = imgf.MakeOffset(-100.3, -18, filter16);
     imgf.MakeShader(shader); // $ExpectType ImageFilter
+
+    const effect = CK.RuntimeEffect.Make('uniform shader content; half4 main(float2 p) { return content.eval(p); }');
+    if (!effect) return;
+    const filter17 = imgf.MakeRuntimeShader(effect, [], 'content', 0, null); // $ExpectType ImageFilter | null
+    const filter18 = imgf.MakeRuntimeShader(effect, Float32Array.of(1), 'content', 4, filter16); // $ExpectType ImageFilter | null
+    const filter19 = imgf.MakeRuntimeShaderWithInputs(effect, [], { content: null }, 0); // $ExpectType ImageFilter | null
+    const filter20 = imgf.MakeRuntimeShaderWithInputs(effect, [], { content: filter16 }, 2, { lookup: shader }); // $ExpectType ImageFilter | null
 }
 
 function fontTests(CK: CanvasKit, face?: Typeface, paint?: Paint) {
@@ -408,6 +416,7 @@ function globalTests(CK: CanvasKit, path?: Path) {
     const n = CK.getDecodeCacheLimitBytes();
     const u = CK.getDecodeCacheUsedBytes();
     CK.setDecodeCacheLimitBytes(1000);
+    CK.setForceRasterPipelineBlitter(true);
     const matr = CK.Matrix.rotated(Math.PI / 6);
     const p = CK.getShadowLocalBounds(matr, path, [0, 0, 1], [500, 500, 20], 20,
         CK.ShadowDirectionalLight | CK.ShadowGeometricOnly | CK.ShadowDirectionalLight);
@@ -451,6 +460,16 @@ function paintTests(CK: CanvasKit, colorFilter?: ColorFilter, imageFilter?: Imag
     paint.setStrokeWidth(20);
     paint.setStyle(CK.PaintStyle.Fill);
     paint.delete();
+}
+
+function pdfDocumentTests(CK: CanvasKit) {
+    const doc = new CK.PDFDocument('Title', 'OpenPencil', 0); // $ExpectType PDFDocument
+    const page = doc.beginPage(612, 792); // $ExpectType Canvas | null
+    page?.drawColor(CK.WHITE);
+    doc.endPage(); // $ExpectType void
+    const bytes = doc.close(); // $ExpectType Uint8Array | null
+    const discarded = new CK.PDFDocument('', '', 300);
+    discarded.abort(); // $ExpectType void
 }
 
 function pathTests(CK: CanvasKit) {
@@ -593,7 +612,9 @@ function paragraphBuilderTests(CK: CanvasKit, fontMgr?: FontMgr, paint?: Paint) 
         disableHinting: true,
         heightMultiplier: 2.5,
         textDirection: CK.TextDirection.LTR,
-        textHeightBehavior: CK.TextHeightBehavior.DisableFirstAscent
+        textHeightBehavior: CK.TextHeightBehavior.DisableFirstAscent,
+        trimLetterSpacing: true,
+        startLongWordsOnNewLine: true,
     });
     const blueText = new CK.TextStyle({ // $ExpectType TextStyle
         backgroundColor: CK.Color(234, 208, 232), // light pink
@@ -926,12 +947,13 @@ function surfaceTests(CK: CanvasKit, gl?: WebGLRenderingContext) {
     }, m, 20);
 
     surfaceOne.flush();
+    surfaceOne.tryFlush(); // $ExpectType boolean
     const canvas = surfaceTwo.getCanvas(); // $ExpectType Canvas
     const ii = surfaceThree.imageInfo(); // $ExpectType ImageInfo
     const h = surfaceFour.height(); // $ExpectType number
     const w = surfaceFive.width(); // $ExpectType number
-    const subsurface = surfaceOne.makeSurface(ii); // $ExpectType Surface
-    const isGPU = subsurface.reportBackendTypeIsGPU(); // $ExpectType boolean
+    const subsurface = surfaceOne.makeSurface(ii); // $ExpectType Surface | null
+    const isGPU = subsurface?.reportBackendTypeIsGPU(); // $ExpectType boolean | undefined
     const count = surfaceThree.sampleCnt(); // $ExpectType number
     const img = surfaceFour.makeImageSnapshot([0, 3, 2, 5]); // $ExpectType Image
     const img2 = surfaceSix.makeImageSnapshot(); // $ExpectType Image

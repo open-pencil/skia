@@ -237,6 +237,12 @@ void GrDirectContext::freeGpuResources() {
     fResourceCache->purgeUnlockedResources(GrPurgeResourceOptions::kAllResources);
 }
 
+void GrDirectContext::recordProgramInfo(const GrProgramInfo* programInfo) {
+    if (programInfo) {
+        fFlushProgramInfos.push_back(programInfo);
+    }
+}
+
 bool GrDirectContext::init() {
     ASSERT_SINGLE_OWNER
     if (!fGpu) {
@@ -520,6 +526,25 @@ GrSemaphoresSubmitted GrDirectContext::flush(SkSurface* surface,
 void GrDirectContext::flushAndSubmit(SkSurface* surface, GrSyncCpu sync) {
     this->flush(surface, SkSurfaces::BackendSurfaceAccess::kNoAccess, GrFlushInfo());
     this->submit(sync);
+}
+
+bool GrDirectContext::tryFlushAndSubmit(SkSurface* surface) {
+    ASSERT_SINGLE_OWNER
+    if (this->abandoned() || !surface) {
+        return true;
+    }
+    auto sb = asSB(surface);
+    if (!sb->isGaneshBacked()) {
+        return true;
+    }
+    auto gs = static_cast<SkSurface_Ganesh*>(surface);
+    GrRenderTargetProxy* rtp = gs->getDevice()->targetProxy();
+    if (!this->drawingManager()->tryFlush(rtp)) {
+        return false;
+    }
+    // Resolves the surface, whose tasks are flushed.
+    this->flushAndSubmit(surface);
+    return true;
 }
 
 void GrDirectContext::flush(SkSurface* surface) {

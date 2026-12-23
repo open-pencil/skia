@@ -19,6 +19,7 @@
 #include "include/private/chromium/GrDeferredDisplayList.h"
 #include "include/private/chromium/GrSurfaceCharacterization.h"
 #include "include/private/gpu/ganesh/GrTypesPriv.h"
+#include "src/base/SkArenaAlloc.h"
 #include "src/base/SkTInternalLList.h"
 #include "src/core/SkTraceEvent.h"
 #include "src/gpu/GpuTypesPriv.h"
@@ -35,6 +36,7 @@
 #include "src/gpu/ganesh/GrNativeRect.h"
 #include "src/gpu/ganesh/GrOnFlushResourceProvider.h"
 #include "src/gpu/ganesh/GrOpFlushState.h"
+#include "src/gpu/ganesh/GrProgramDesc.h"
 #include "src/gpu/ganesh/GrRecordingContextPriv.h"
 #include "src/gpu/ganesh/GrRenderTargetProxy.h"
 #include "src/gpu/ganesh/GrRenderTask.h"
@@ -50,6 +52,7 @@
 #include "src/gpu/ganesh/GrTransferFromRenderTask.h"
 #include "src/gpu/ganesh/GrWaitRenderTask.h"
 #include "src/gpu/ganesh/GrWritePixelsRenderTask.h"
+#include "src/gpu/ganesh/ops/AtlasPathRenderer.h"
 #include "src/gpu/ganesh/ops/GrOp.h"
 #include "src/gpu/ganesh/ops/OpsTask.h"
 #include "src/gpu/ganesh/ops/SoftwarePathRenderer.h"
@@ -75,6 +78,11 @@ GrDrawingManager::GrDrawingManager(GrRecordingContext* rContext,
 GrDrawingManager::~GrDrawingManager() {
     this->closeAllTasks();
     this->removeRenderTasks();
+    for (auto& held : fHeld) {
+        this->swapRecorded(held.get());
+        this->removeRenderTasks();
+        this->swapRecorded(held.get());
+    }
 }
 
 bool GrDrawingManager::wasAbandoned() const {
@@ -94,11 +102,196 @@ void GrDrawingManager::freeGpuResources() {
     fSoftwarePathRenderer = nullptr;
 }
 
-// MDB TODO: make use of the 'proxies' parameter.
+static bool starts_programs_before_flush(GrRecordingContext* context) {
+    return context->priv().options().fStartProgramsBeforeFlush &&
+           context->backend() == GrBackendApi::kOpenGL &&
+           // A started program is neither read from a persistent cache nor stored in it.
+           !context->priv().options().fPersistentCache;
+}
+
+// Tasks held until their programs are built, with what recording left for their flush.
+struct GrDrawingManager::HeldTasks {
+    TArray<sk_sp<GrRenderTask>>                       fDAG;
+    std::vector<int>                                  fReorderBlockerTaskIndices;
+    skgpu::ganesh::OpsTask*                           fActiveOpsTask = nullptr;
+    LastRenderTasks                                   fLastRenderTasks;
+    skgpu::ganesh::AtlasPathRenderer::PendingAtlases  fAtlases;
+    // What pre-preparing the tasks allocated, which their ops point to.
+    std::unique_ptr<SkArenaAlloc>                     fArena;
+    TArray<GrProgramDesc>                             fCompiling;
+    std::vector<HeldTasks*>                           fNeeded;
+    bool                                              fReplaysDDL = false;
+};
+
+void GrDrawingManager::swapRecorded(HeldTasks* held) {
+    fDAG.swap(held->fDAG);
+    fReorderBlockerTaskIndices.swap(held->fReorderBlockerTaskIndices);
+    std::swap(fActiveOpsTask, held->fActiveOpsTask);
+    fLastRenderTasks.swap(held->fLastRenderTasks);
+    fNeeded.swap(held->fNeeded);
+    std::swap(fReplaysDDL, held->fReplaysDDL);
+    if (fPathRendererChain && fPathRendererChain->getAtlasPathRenderer()) {
+        fPathRendererChain->getAtlasPathRenderer()->swapPendingAtlases(&held->fAtlases);
+    }
+    fContext->priv().swapRecordTimeAllocator(&held->fArena);
+}
+
+static bool is_used(const TArray<sk_sp<GrRenderTask>>& tasks, GrSurfaceProxy* proxy) {
+    return std::any_of(tasks.begin(), tasks.end(), [proxy](const auto& task) {
+        return task && task->isUsed(proxy);
+    });
+}
+
+GrDrawingManager::HeldTasks* GrDrawingManager::findHeld(GrSurfaceProxy* proxy) const {
+    for (const auto& held : fHeld) {
+        if (is_used(held->fDAG, proxy)) {
+            return held.get();
+        }
+    }
+    return nullptr;
+}
+
+bool GrDrawingManager::isCompiling(HeldTasks* held) {
+    GrGpu* gpu = fContext->asDirectContext()->priv().getGpu();
+    while (!held->fCompiling.empty()) {
+        if (gpu->programCompiling(held->fCompiling.back())) {
+            return true;
+        }
+        held->fCompiling.pop_back();
+    }
+    return std::any_of(held->fNeeded.begin(), held->fNeeded.end(), [this](HeldTasks* needed) {
+        return this->isCompiling(needed);
+    });
+}
+
+void GrDrawingManager::flushHeld(HeldTasks* held) {
+    while (!held->fNeeded.empty()) {
+        this->flushHeld(held->fNeeded.back());
+    }
+    auto entry = std::find_if(fHeld.begin(), fHeld.end(), [held](const auto& other) {
+        return other.get() == held;
+    });
+    SkASSERT(entry != fHeld.end());
+    std::unique_ptr<HeldTasks> owned = std::move(*entry);
+    fHeld.erase(entry);
+    auto forget = [held](std::vector<HeldTasks*>* needed) {
+        needed->erase(std::remove(needed->begin(), needed->end(), held), needed->end());
+    };
+    forget(&fNeeded);
+    for (auto& other : fHeld) {
+        forget(&other->fNeeded);
+    }
+
+    this->swapRecorded(held);
+    this->flushRecorded({}, SkSurfaces::BackendSurfaceAccess::kNoAccess, {}, nullptr);
+    this->swapRecorded(held);
+}
+
+bool GrDrawingManager::tryFlush(GrSurfaceProxy* proxy) {
+    auto flushNow = [&] {
+        this->flush({&proxy, 1}, SkSurfaces::BackendSurfaceAccess::kNoAccess, {}, nullptr);
+        return true;
+    };
+    if (fFlushing || this->wasAbandoned()) {
+        return flushNow();
+    }
+    // Only these are flushed: tasks recorded since may need programs that are not built.
+    while (HeldTasks* held = this->findHeld(proxy)) {
+        if (this->isCompiling(held)) {
+            return false;
+        }
+        this->flushHeld(held);
+    }
+    if (!this->isUsed(proxy)) {
+        return true;
+    }
+    // What a replayed display list draws to is not among the targets of its tasks, so work recorded
+    // later could not tell that it needs the list flushed first.
+    if (fReplaysDDL || !starts_programs_before_flush(fContext) ||
+        !fContext->asDirectContext()->priv().getGpu()->canPollPrograms()) {
+        return flushNow();
+    }
+
+    // Left unsorted, as tasks can be sorted only once: the flush does that.
+    this->closeAllTasks();
+    fActiveOpsTask = nullptr;
+    auto held = std::make_unique<HeldTasks>();
+    this->startPrograms(&held->fCompiling);
+    const bool waits = !held->fCompiling.empty() ||
+                       std::any_of(fNeeded.begin(), fNeeded.end(), [this](HeldTasks* needed) {
+                           return this->isCompiling(needed);
+                       });
+    if (!waits) {
+        return flushNow();
+    }
+    this->swapRecorded(held.get());
+    fHeld.push_back(std::move(held));
+    return false;
+}
+
+void GrDrawingManager::startPrograms(TArray<GrProgramDesc>* compiling) {
+    fContext->priv().makeRecordTimeAllocator();
+    for (const auto& renderTask : fDAG) {
+        // Only ops tasks: a replayed display list was pre-prepared as it was recorded.
+        skgpu::ganesh::OpsTask* opsTask = renderTask ? renderTask->asOpsTask() : nullptr;
+        if (!opsTask || opsTask->isPrePrepared()) {
+            continue;
+        }
+        // Pre-preparing reads the sample count off the target, which dynamic MSAA overrides.
+        const bool targetIsMSAA = opsTask->target(0)->asRenderTargetProxy()->numSamples() > 1;
+        if (opsTask->usesMSAASurface() == targetIsMSAA) {
+            opsTask->prePrepare(fContext);
+        }
+    }
+    fContext->asDirectContext()->priv().startRecordedPrograms(compiling);
+}
+
+bool GrDrawingManager::isUsed(GrSurfaceProxy* proxy) const {
+    return is_used(fDAG, proxy);
+}
+
+bool GrDrawingManager::canSkipFlush(SkSpan<GrSurfaceProxy*> proxies,
+                                    SkSurfaces::BackendSurfaceAccess access,
+                                    const GrFlushInfo& info,
+                                    const skgpu::MutableTextureState* newState) const {
+    // As of now we only short-circuit if we got an explicit list of surfaces to flush.
+    return !proxies.empty() && !info.fNumSemaphores && !info.fFinishedProc &&
+           !info.fFinishedWithStatsProc &&
+           access == SkSurfaces::BackendSurfaceAccess::kNoAccess && !newState &&
+           std::none_of(proxies.begin(), proxies.end(), [this](GrSurfaceProxy* proxy) {
+               return this->isUsed(proxy);
+           });
+}
+
 bool GrDrawingManager::flush(SkSpan<GrSurfaceProxy*> proxies,
                              SkSurfaces::BackendSurfaceAccess access,
                              const GrFlushInfo& info,
                              const skgpu::MutableTextureState* newState) {
+    if (!fHeld.empty() && !fFlushing && !this->wasAbandoned()) {
+        if (proxies.empty()) {
+            while (!fHeld.empty()) {
+                this->flushHeld(fHeld.front().get());
+            }
+        }
+        for (GrSurfaceProxy* proxy : proxies) {
+            while (HeldTasks* held = this->findHeld(proxy)) {
+                this->flushHeld(held);
+            }
+        }
+        if (!this->canSkipFlush(proxies, access, info, newState)) {
+            while (!fNeeded.empty()) {
+                this->flushHeld(fNeeded.back());
+            }
+        }
+    }
+    return this->flushRecorded(proxies, access, info, newState);
+}
+
+// MDB TODO: make use of the 'proxies' parameter.
+bool GrDrawingManager::flushRecorded(SkSpan<GrSurfaceProxy*> proxies,
+                                     SkSurfaces::BackendSurfaceAccess access,
+                                     const GrFlushInfo& info,
+                                     const skgpu::MutableTextureState* newState) {
     GR_CREATE_TRACE_MARKER_CONTEXT("GrDrawingManager", "flush", fContext);
 
     if (fFlushing || this->wasAbandoned()) {
@@ -113,21 +306,11 @@ bool GrDrawingManager::flush(SkSpan<GrSurfaceProxy*> proxies,
 
     SkDEBUGCODE(this->validate());
 
-    // As of now we only short-circuit if we got an explicit list of surfaces to flush.
-    if (!proxies.empty() && !info.fNumSemaphores && !info.fFinishedProc &&
-        access == SkSurfaces::BackendSurfaceAccess::kNoAccess && !newState) {
-        bool allUnused = std::all_of(proxies.begin(), proxies.end(), [&](GrSurfaceProxy* proxy) {
-            bool used = std::any_of(fDAG.begin(), fDAG.end(), [&](auto& task) {
-                return task && task->isUsed(proxy);
-            });
-            return !used;
-        });
-        if (allUnused) {
-            if (info.fSubmittedProc) {
-                info.fSubmittedProc(info.fSubmittedContext, true);
-            }
-            return false;
+    if (this->canSkipFlush(proxies, access, info, newState)) {
+        if (info.fSubmittedProc) {
+            info.fSubmittedProc(info.fSubmittedContext, true);
         }
+        return false;
     }
 
     auto dContext = fContext->asDirectContext();
@@ -209,6 +392,10 @@ bool GrDrawingManager::flush(SkSpan<GrSurfaceProxy*> proxies,
                            this->executeRenderTasks(&flushState);
     }
     this->removeRenderTasks();
+    if (starts_programs_before_flush(fContext)) {
+        // Only the ops just removed used what was allocated while pre-preparing them.
+        fContext->priv().freeRecordTimeAllocator();
+    }
 
     gpu->executeFlushInfo(proxies, access, info, std::move(timerQuery), newState);
 
@@ -255,6 +442,12 @@ bool GrDrawingManager::executeRenderTasks(GrOpFlushState* flushState) {
 #endif
 
     bool anyRenderTasksExecuted = false;
+
+    if (starts_programs_before_flush(fContext)) {
+        // Start every program these tasks need before the first draw waits for one, so the driver
+        // builds them side by side. The ops then draw with the program infos made here.
+        this->startPrograms(nullptr);
+    }
 
     for (const auto& renderTask : fDAG) {
         if (!renderTask || !renderTask->isInstantiated()) {
@@ -322,6 +515,7 @@ void GrDrawingManager::removeRenderTasks() {
     fDAG.clear();
     fReorderBlockerTaskIndices.clear();
     fLastRenderTasks.reset();
+    fReplaysDDL = false;
 }
 
 void GrDrawingManager::sortTasks() {
@@ -563,7 +757,7 @@ void GrDrawingManager::testingOnly_removeOnFlushCallbackObject(GrOnFlushCallback
 }
 #endif
 
-void GrDrawingManager::setLastRenderTask(const GrSurfaceProxy* proxy, GrRenderTask* task) {
+void GrDrawingManager::setLastRenderTask(GrSurfaceProxy* proxy, GrRenderTask* task) {
 #ifdef SK_DEBUG
     if (auto prior = this->getLastRenderTask(proxy)) {
         SkASSERT(prior->isClosed() || prior == task);
@@ -571,6 +765,7 @@ void GrDrawingManager::setLastRenderTask(const GrSurfaceProxy* proxy, GrRenderTa
 #endif
     uint32_t key = proxy->uniqueID().asUInt();
     if (task) {
+        this->needHeldUsers(proxy);
         fLastRenderTasks.set(key, task);
     } else if (fLastRenderTasks.find(key)) {
         fLastRenderTasks.remove(key);
@@ -578,8 +773,39 @@ void GrDrawingManager::setLastRenderTask(const GrSurfaceProxy* proxy, GrRenderTa
 }
 
 GrRenderTask* GrDrawingManager::getLastRenderTask(const GrSurfaceProxy* proxy) const {
-    auto entry = fLastRenderTasks.find(proxy->uniqueID().asUInt());
-    return entry ? *entry : nullptr;
+    const uint32_t key = proxy->uniqueID().asUInt();
+    if (auto entry = fLastRenderTasks.find(key)) {
+        return *entry;
+    }
+    return nullptr;
+}
+
+void GrDrawingManager::needHeldWriter(const GrSurfaceProxy* proxy) {
+    const uint32_t key = proxy->uniqueID().asUInt();
+    for (const auto& held : fHeld) {
+        if (held->fLastRenderTasks.find(key)) {
+            this->needHeld(held.get());
+        }
+    }
+}
+
+void GrDrawingManager::needHeldUsers(GrSurfaceProxy* proxy) {
+    for (const auto& held : fHeld) {
+        if (is_used(held->fDAG, proxy)) {
+            this->needHeld(held.get());
+        }
+    }
+}
+
+void GrDrawingManager::linkStandIn(GrSurfaceProxy* standIn, const GrSurfaceProxy* drawn) {
+    this->needHeldWriter(drawn);
+    this->setLastRenderTask(standIn, this->getLastRenderTask(drawn));
+}
+
+void GrDrawingManager::needHeld(HeldTasks* held) {
+    if (std::find(fNeeded.begin(), fNeeded.end(), held) == fNeeded.end()) {
+        fNeeded.push_back(held);
+    }
 }
 
 skgpu::ganesh::OpsTask* GrDrawingManager::getLastOpsTask(const GrSurfaceProxy* proxy) const {
@@ -637,6 +863,9 @@ void GrDrawingManager::createDDLTask(sk_sp<const GrDeferredDisplayList> ddl,
     if (newTextureProxy && skgpu::Mipmapped::kYes == newTextureProxy->mipmapped()) {
         newTextureProxy->markMipmapsDirty();
     }
+
+    fReplaysDDL = true;
+    this->needHeldUsers(newDest.get());
 
     // Here we jam the proxy that backs the current replay SkSurface into the LazyProxyData.
     // The lazy proxy that references it (in the DDL opsTasks) will then steal its GrTexture.

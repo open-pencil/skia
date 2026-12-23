@@ -72,6 +72,7 @@ var CanvasKit = {
   multiplyByAlpha: function() {},
   parseColorString: function() {},
   setDecodeCacheLimitBytes: function() {},
+  setForceRasterPipelineBlitter: function() {},
   getShadowLocalBounds: function() {},
   // Defined by emscripten.
   createContext: function() {},
@@ -272,6 +273,8 @@ var CanvasKit = {
     _MakeForBlender: function() {},
     _makeShader: function() {},
     _makeShaderWithChildren: function() {},
+    _makeImageFilter: function() {},
+    _makeImageFilterWithInputs: function() {},
     _makeBlender: function() {},
   },
 
@@ -528,6 +531,8 @@ var CanvasKit = {
     MakeImage: function() {},
     MakeMatrixTransform: function() {},
     MakeOffset: function() {},
+    MakeRuntimeShader: function() {},
+    MakeRuntimeShaderWithInputs: function() {},
 
     prototype: {
       getOutputBounds: function() {},
@@ -802,6 +807,7 @@ var CanvasKit = {
 
     // private API
     _flush: function() {},
+    _tryFlush: function() {},
     _getCanvas: function() {},
     _makeImageFromTexture: function() {},
     _makeImageSnapshot: function() {},
@@ -1213,6 +1219,7 @@ CanvasKit.Paragraph.prototype.getGlyphInfoAt = function() {};
 
 CanvasKit.Surface.prototype.dispose = function() {};
 CanvasKit.Surface.prototype.flush = function() {};
+CanvasKit.Surface.prototype.tryFlush = function() {};
 CanvasKit.Surface.prototype.requestAnimationFrame = function() {};
 CanvasKit.Surface.prototype.drawOnce = function() {};
 

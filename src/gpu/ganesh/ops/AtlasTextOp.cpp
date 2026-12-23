@@ -21,6 +21,7 @@
 #include "src/gpu/ganesh/GrCaps.h"
 #include "src/gpu/ganesh/GrClip.h"
 #include "src/gpu/ganesh/GrColorSpaceXform.h"
+#include "src/gpu/ganesh/GrDirectContextPriv.h"
 #include "src/gpu/ganesh/GrFragmentProcessor.h"
 #include "src/gpu/ganesh/GrGeometryProcessor.h"
 #include "src/gpu/ganesh/GrMeshDrawTarget.h"
@@ -28,6 +29,9 @@
 #include "src/gpu/ganesh/GrPaint.h"
 #include "src/gpu/ganesh/GrPipeline.h"
 #include "src/gpu/ganesh/GrProcessorAnalysis.h"
+#include "src/gpu/ganesh/GrProgramInfo.h"
+#include "src/gpu/ganesh/GrRecordingContextPriv.h"
+#include "src/gpu/ganesh/GrRenderTargetProxy.h"
 #include "src/gpu/ganesh/GrResourceProvider.h"
 #include "src/gpu/ganesh/GrSamplerState.h"
 #include "src/gpu/ganesh/GrSimpleMesh.h"
@@ -375,7 +379,12 @@ void AtlasTextOp::Geometry::fillVertexData(void *dst, int offset, int count) con
 }
 
 void AtlasTextOp::visitProxies(const GrVisitProxyFunc& func) const {
-    fProcessors.visitProxies(func);
+    if (fPipeline) {
+        // Pre-preparing moved the processors here.
+        fPipeline->visitProxies(func);
+    } else {
+        fProcessors.visitProxies(func);
+    }
 }
 
 #if defined(GPU_TEST_UTILS)
@@ -440,17 +449,69 @@ GrProcessorSet::Analysis AtlasTextOp::finalize(const GrCaps& caps,
     return analysis;
 }
 
-void AtlasTextOp::onPrepareDraws(GrMeshDrawTarget* target) {
-    auto resourceProvider = target->resourceProvider();
-
+GrGeometryProcessor* AtlasTextOp::makeGeometryProcessor(SkArenaAlloc* arena,
+                                                        const GrShaderCaps& shaderCaps,
+                                                        const GrSurfaceProxyView* views,
+                                                        unsigned int numActiveViews) const {
     // If we need local coordinates, compute an inverse view matrix. If this is solid color, the
     // processor analysis will not require local coords and the GPs will skip local coords when
     // the matrix is identity. When the shaders require local coords, combineIfPossible requires all
     // all geometries to have same draw matrix.
     SkMatrix localMatrix = SkMatrix::I();
     if (fUsesLocalCoords && !fHead->fDrawMatrix.invert(&localMatrix)) {
+        return nullptr;
+    }
+
+#if !defined(SK_DISABLE_SDF_TEXT)
+    if (this->usesDistanceFields()) {
+        return this->setupDfProcessor(arena, shaderCaps, localMatrix, views, numActiveViews);
+    }
+#endif
+    auto filter = fNeedsGlyphTransform ? GrSamplerState::Filter::kLinear
+                                       : GrSamplerState::Filter::kNearest;
+    // Bitmap text uses a single color, combineIfPossible ensures all geometries have the same
+    // color, so we can use the first's without worry.
+    return GrBitmapTextGeoProc::Make(arena, shaderCaps, fHead->fColor, /*wideColor=*/false,
+                                     fColorSpaceXform, views, numActiveViews, filter,
+                                     this->maskFormat(), localMatrix, fHasPerspective);
+}
+
+void AtlasTextOp::onPrePrepareDraws(GrRecordingContext* context,
+                                    const GrSurfaceProxyView& writeView,
+                                    GrAppliedClip* clip,
+                                    const GrDstProxyView& dstProxyView,
+                                    GrXferBarrierFlags renderPassXferBarriers,
+                                    GrLoadOp colorLoadOp) {
+    GrDirectContext* direct = context->asDirectContext();
+    if (!direct) {
         return;
     }
+    unsigned int numActiveViews;
+    const GrSurfaceProxyView* views =
+            direct->priv().getAtlasManager()->getViews(this->maskFormat(), &numActiveViews);
+    if (!views) {
+        return;
+    }
+    const GrCaps& caps = *context->priv().caps();
+    SkArenaAlloc* arena = context->priv().recordTimeAllocator();
+    // Preparing the first glyph activates a page.
+    GrGeometryProcessor* gp = this->makeGeometryProcessor(
+            arena, *caps.shaderCaps(), views, std::max(numActiveViews, 1u));
+    if (!gp) {
+        return;
+    }
+    fPipeline = GrSimpleMeshDrawOpHelper::CreatePipeline(
+            &caps, arena, writeView.swizzle(),
+            clip ? std::move(*clip) : GrAppliedClip::Disabled(), dstProxyView,
+            std::move(fProcessors), GrPipeline::InputFlags::kNone);
+    const bool usesMSAASurface = writeView.asRenderTargetProxy()->numSamples() > 1;
+    context->priv().recordProgramInfo(arena->make<GrProgramInfo>(
+            caps, writeView, usesMSAASurface, fPipeline, &GrUserStencilSettings::kUnused, gp,
+            GrPrimitiveType::kTriangles, renderPassXferBarriers, colorLoadOp));
+}
+
+void AtlasTextOp::onPrepareDraws(GrMeshDrawTarget* target) {
+    auto resourceProvider = target->resourceProvider();
 
     GrAtlasManager* atlasManager = target->atlasManager();
 
@@ -482,22 +543,10 @@ void AtlasTextOp::onPrepareDraws(GrMeshDrawTarget* target) {
     flushInfo.fPrimProcProxies = primProcProxies;
     flushInfo.fIndexBuffer = resourceProvider->refNonAAQuadIndexBuffer();
 
-#if !defined(SK_DISABLE_SDF_TEXT)
-    if (this->usesDistanceFields()) {
-        flushInfo.fGeometryProcessor = this->setupDfProcessor(target->allocator(),
-                                                              *target->caps().shaderCaps(),
-                                                              localMatrix, views, numActiveViews);
-    } else
-#endif
-    {
-        auto filter = fNeedsGlyphTransform ? GrSamplerState::Filter::kLinear
-                                           : GrSamplerState::Filter::kNearest;
-        // Bitmap text uses a single color, combineIfPossible ensures all geometries have the same
-        // color, so we can use the first's without worry.
-        flushInfo.fGeometryProcessor = GrBitmapTextGeoProc::Make(
-                target->allocator(), *target->caps().shaderCaps(), fHead->fColor,
-                /*wideColor=*/false, fColorSpaceXform, views, numActiveViews, filter,
-                maskFormat, localMatrix, fHasPerspective);
+    flushInfo.fGeometryProcessor = this->makeGeometryProcessor(
+            target->allocator(), *target->caps().shaderCaps(), views, numActiveViews);
+    if (!flushInfo.fGeometryProcessor) {
+        return;
     }
 
     const int vertexStride = (int)flushInfo.fGeometryProcessor->vertexStride();
@@ -595,9 +644,12 @@ void AtlasTextOp::onPrepareDraws(GrMeshDrawTarget* target) {
 }
 
 void AtlasTextOp::onExecute(GrOpFlushState* flushState, const SkRect& chainBounds) {
-    auto pipeline = GrSimpleMeshDrawOpHelper::CreatePipeline(flushState,
-                                                             std::move(fProcessors),
-                                                             GrPipeline::InputFlags::kNone);
+    const GrPipeline* pipeline = fPipeline;
+    if (!pipeline) {
+        pipeline = GrSimpleMeshDrawOpHelper::CreatePipeline(flushState,
+                                                            std::move(fProcessors),
+                                                            GrPipeline::InputFlags::kNone);
+    }
 
     flushState->executeDrawsAndUploadsForMeshDrawOp(this, chainBounds, pipeline,
                                                     &GrUserStencilSettings::kUnused);

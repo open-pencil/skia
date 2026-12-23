@@ -2272,7 +2272,9 @@ BLEND_MODE(softlight) {
       darkDst = (m4*m4 + m4)*(m - 1.0f) + 7.0f*m,  // Used in case 2.
       liteDst = sqrt_(m) - m,
       liteSrc = d*sa + da*(s2 - sa) * if_then_else(two(two(d)) <= da, darkDst, liteDst); // 2 or 3?
-    return s*inv(da) + d*inv(sa) + if_then_else(s2 <= sa, darkSrc, liteSrc);      // 1 or (2 or 3)?
+    // OpenPencil: Figma's soft light is W3C's with the source branches swapped: a dark source
+    // darkens by the square-root curve, a light one lightens by b(1 - b).
+    return s*inv(da) + d*inv(sa) + if_then_else(s2 <= sa, liteSrc, darkSrc);
 }
 #undef BLEND_MODE
 
@@ -5470,6 +5472,12 @@ SI U16 div255(U16 v) {
     // With NEON we can compute [2] just as fast as [3], so let's be correct.
     // First we compute v + ((v+128)>>8), then one more round of (...+128)>>8 to finish up:
     return vrshrq_n_u16(vrsraq_n_u16(v, v, 8), 8);
+#elif defined(__EMSCRIPTEN__)
+    // [3] leans upward, and a layer drawn back through it drifts by up to a level, more with
+    // each nested layer. CanvasKit composites layers on the CPU for its exports, so compute [2],
+    // at the cost of one more shift and add.
+    v += 128;
+    return (v + (v >> 8)) >> 8;
 #else
     // Otherwise, use [3], which is never wrong by more than 1:
     return (v+255)/256;

@@ -81,6 +81,11 @@ public:
     GrRecordingContext::Arenas arenas() { return this->context()->arenas(); }
 
     GrRecordingContext::OwnedArenas&& detachArenas() { return this->context()->detachArenas(); }
+    void makeRecordTimeAllocator() { this->context()->fArenas.makeRecordTimeAllocator(); }
+    void freeRecordTimeAllocator() { this->context()->fArenas.freeRecordTimeAllocator(); }
+    void swapRecordTimeAllocator(std::unique_ptr<SkArenaAlloc>* that) {
+        this->context()->fArenas.swapRecordTimeAllocator(that);
+    }
 
     void recordProgramInfo(const GrProgramInfo* programInfo) {
         this->context()->recordProgramInfo(programInfo);

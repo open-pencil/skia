@@ -225,6 +225,19 @@ public:
 
     bool compile(const GrProgramDesc&, const GrProgramInfo&) override;
 
+    void startPrograms(SkSpan<const GrProgramInfo* const> programInfos,
+                       skia_private::TArray<GrProgramDesc>* compiling) override {
+        fProgramCache->startPrograms(this->getContext(), programInfos, compiling);
+    }
+
+    bool canPollPrograms() const override {
+        return this->glInterface()->hasExtension("GL_KHR_parallel_shader_compile");
+    }
+
+    bool programCompiling(const GrProgramDesc& desc) override {
+        return fProgramCache->isCompiling(desc);
+    }
+
     bool precompileShader(const SkData& key, const SkData& data) override {
         return fProgramCache->precompileShader(this->getContext(), key, data);
     }
@@ -487,6 +500,10 @@ private:
                                                const GrProgramInfo&,
                                                Stats::ProgramCacheResult*);
         bool precompileShader(GrDirectContext*, const SkData& key, const SkData& data);
+        void startPrograms(GrDirectContext*,
+                           SkSpan<const GrProgramInfo* const>,
+                           skia_private::TArray<GrProgramDesc>* compiling);
+        bool isCompiling(const GrProgramDesc&);
 
     private:
         struct Entry;
@@ -502,6 +519,7 @@ private:
             }
         };
 
+        const int fCapacity;
         SkLRUCache<GrProgramDesc, std::unique_ptr<Entry>, DescHash> fMap;
     };
 
