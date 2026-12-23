@@ -807,6 +807,7 @@ var CanvasKit = {
 
     // private API
     _flush: function() {},
+    _tryFlush: function() {},
     _getCanvas: function() {},
     _makeImageFromTexture: function() {},
     _makeImageSnapshot: function() {},
@@ -1218,6 +1219,7 @@ CanvasKit.Paragraph.prototype.getGlyphInfoAt = function() {};
 
 CanvasKit.Surface.prototype.dispose = function() {};
 CanvasKit.Surface.prototype.flush = function() {};
+CanvasKit.Surface.prototype.tryFlush = function() {};
 CanvasKit.Surface.prototype.requestAnimationFrame = function() {};
 CanvasKit.Surface.prototype.drawOnce = function() {};
 

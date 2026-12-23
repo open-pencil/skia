@@ -947,6 +947,7 @@ function surfaceTests(CK: CanvasKit, gl?: WebGLRenderingContext) {
     }, m, 20);
 
     surfaceOne.flush();
+    surfaceOne.tryFlush(); // $ExpectType boolean
     const canvas = surfaceTwo.getCanvas(); // $ExpectType Canvas
     const ii = surfaceThree.imageInfo(); // $ExpectType ImageInfo
     const h = surfaceFour.height(); // $ExpectType number

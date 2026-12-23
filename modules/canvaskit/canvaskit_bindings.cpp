@@ -2946,6 +2946,14 @@ EMSCRIPTEN_BINDINGS(Skia) {
                           skgpu::ganesh::FlushAndSubmit(&self);
 #endif
                       }))
+            .function("_tryFlush", optional_override([](SkSurface& self) -> bool {
+#ifdef CK_ENABLE_WEBGL
+                          if (auto dContext = GrAsDirectContext(self.recordingContext())) {
+                              return dContext->tryFlushAndSubmit(&self);
+                          }
+#endif
+                          return true;
+                      }))
             .function("_getCanvas", &SkSurface::getCanvas, allow_raw_pointers())
             .function("imageInfo", optional_override([](SkSurface& self) -> SimpleImageInfo {
                           const auto& ii = self.imageInfo();

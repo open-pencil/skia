@@ -71,6 +71,15 @@
       return CanvasKit.Surface._makeRasterDirect(imageInfo, mallocObj['byteOffset'], bytesPerRow);
     };
 
+    CanvasKit.Surface.prototype.tryFlush = function() {
+      CanvasKit.setCurrentContext(this._context);
+      if (!this._tryFlush()) {
+        return false;
+      }
+      this.flush();
+      return true;
+    };
+
     // For GPU builds, simply proxies to native code flush.  For CPU builds,
     // also updates the underlying HTML canvas, optionally with dirtyRect.
     CanvasKit.Surface.prototype.flush = function(dirtyRect) {

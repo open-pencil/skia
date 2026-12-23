@@ -3089,6 +3089,19 @@ export interface Surface extends EmbindObject<"Surface"> {
     flush(): void;
 
     /**
+     * Flushes and returns true, unless that would wait for WebGL programs to compile. Then it
+     * starts compiling them, sets the queued draws aside, and returns false. Call it again later,
+     * such as on the next frame, to flush them once the programs are built; until then draw nothing
+     * into the surface. Drawing into it, reading it, drawing an image of it, or drawing
+     * into a surface it reads waits for them.
+     * It may still wait when the draws need very many programs, when one was evicted since, or
+     * when text needs another atlas page.
+     * The context keeps those draws until they are flushed, even once the surface is deleted.
+     * Always flushes where the browser lacks KHR_parallel_shader_compile, or on a CPU surface.
+     */
+    tryFlush(): boolean;
+
+    /**
      * Return a canvas that is backed by this surface. Any draws to the canvas will (eventually)
      * show up on the surface. The returned canvas is owned by the surface and does NOT need to
      * be cleaned up by the client.

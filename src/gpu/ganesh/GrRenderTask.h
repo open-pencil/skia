@@ -46,7 +46,11 @@ public:
 
     void makeClosed(GrRecordingContext*);
 
-    void prePrepare(GrRecordingContext* context) { this->onPrePrepare(context); }
+    void prePrepare(GrRecordingContext* context) {
+        fPrePrepared = true;
+        this->onPrePrepare(context);
+    }
+    bool isPrePrepared() const { return fPrePrepared; }
 
     // These two methods are only invoked at flush time
     void prepare(GrOpFlushState* flushState);
@@ -281,6 +285,7 @@ private:
     virtual bool onExecute(GrOpFlushState* flushState) = 0;
 
     const uint32_t         fUniqueID;
+    bool fPrePrepared = false;
     uint32_t               fFlags;
 
     // 'this' GrRenderTask relies on the output of the GrRenderTasks in 'fDependencies'

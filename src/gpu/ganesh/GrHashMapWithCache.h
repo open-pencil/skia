@@ -12,6 +12,8 @@
 #include "src/core/SkChecksum.h"
 #include "src/core/SkTHash.h"
 
+#include <utility>
+
 // Cheaper than SkGoodHash and good enough for UniqueID tables.
 struct GrCheapHash {
     uint32_t operator()(uint32_t val) {
@@ -73,6 +75,12 @@ public:
         fLastKey = KeyTraits::GetInvalidKey();
         fLastValue = nullptr;
         fMap.reset();
+    }
+
+    void swap(GrHashMapWithCache& that) {
+        std::swap(fMap, that.fMap);
+        fLastKey = that.fLastKey = KeyTraits::GetInvalidKey();
+        fLastValue = that.fLastValue = nullptr;
     }
 
 private:

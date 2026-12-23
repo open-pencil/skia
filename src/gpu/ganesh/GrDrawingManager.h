@@ -16,6 +16,7 @@
 #include "src/gpu/ganesh/GrBufferAllocPool.h"
 #include "src/gpu/ganesh/GrCaps.h"
 #include "src/gpu/ganesh/GrHashMapWithCache.h"
+#include "src/gpu/ganesh/GrProgramDesc.h"
 #include "src/gpu/ganesh/GrSamplerState.h"
 #include "src/gpu/ganesh/GrSurfaceProxy.h"
 #include "src/gpu/ganesh/PathRenderer.h"
@@ -189,11 +190,22 @@ public:
 
     GrRenderTask* getLastRenderTask(const GrSurfaceProxy*) const;
     skgpu::ganesh::OpsTask* getLastOpsTask(const GrSurfaceProxy*) const;
-    void setLastRenderTask(const GrSurfaceProxy*, GrRenderTask*);
+    void setLastRenderTask(GrSurfaceProxy*, GrRenderTask*);
+
+    // Has tasks that use 'standIn', which takes its texture from 'drawn' once that has one, depend
+    // on the task that draws 'drawn'.
+    void linkStandIn(GrSurfaceProxy* standIn, const GrSurfaceProxy* drawn) {
+        this->setLastRenderTask(standIn, this->getLastRenderTask(drawn));
+    }
 
     void moveRenderTasksToDDL(GrDeferredDisplayList* ddl);
     void createDDLTask(sk_sp<const GrDeferredDisplayList>,
                        sk_sp<GrRenderTargetProxy> newDest);
+
+    // Flushes unless that would wait for programs to compile. Then it starts them, holds the tasks
+    // recorded so far, and returns false. Calling it again with the same proxy flushes them once
+    // their programs are built.
+    bool tryFlush(GrSurfaceProxy*);
 
     // This is public so it can be called by an SkImage factory (in SkImages namespace).
     // It is not meant to be directly called in other situations.
@@ -206,6 +218,34 @@ private:
     GrDrawingManager(GrRecordingContext*,
                      const PathRendererChain::Options&,
                      bool reduceOpsTaskSplitting);
+
+    struct HeldTasks;
+
+    // Flushes the tasks recorded since the last flush, leaving out those held.
+    bool flushRecorded(SkSpan<GrSurfaceProxy*> proxies,
+                       SkSurfaces::BackendSurfaceAccess access,
+                       const GrFlushInfo&,
+                       const skgpu::MutableTextureState* newState);
+
+    // Starts every program the recorded tasks need, and adds those still compiling to 'compiling',
+    // if given.
+    void startPrograms(skia_private::TArray<GrProgramDesc>* compiling);
+
+    // Whether a recorded task uses the proxy.
+    bool isUsed(GrSurfaceProxy*) const;
+    // Whether a flush of the proxies has nothing to do.
+    bool canSkipFlush(SkSpan<GrSurfaceProxy*> proxies,
+                      SkSurfaces::BackendSurfaceAccess access,
+                      const GrFlushInfo&,
+                      const skgpu::MutableTextureState* newState) const;
+
+    HeldTasks* findHeld(GrSurfaceProxy*) const;
+    // Has held tasks flushed before the recorded ones.
+    void needHeld(HeldTasks*) const;
+    bool isCompiling(HeldTasks*);
+    void flushHeld(HeldTasks*);
+    // Trades the recorded tasks, and all that goes with them, for held ones.
+    void swapRecorded(HeldTasks*);
 
     bool wasAbandoned() const;
 
@@ -265,7 +305,14 @@ private:
         }
     };
 
-    GrHashMapWithCache<uint32_t, GrRenderTask*, SurfaceIDKeyTraits, GrCheapHash> fLastRenderTasks;
+    using LastRenderTasks =
+            GrHashMapWithCache<uint32_t, GrRenderTask*, SurfaceIDKeyTraits, GrCheapHash>;
+    LastRenderTasks fLastRenderTasks;
+
+    // Tasks waiting for their programs, and those among them the recorded tasks need flushed first,
+    // which looking a proxy's last task up finds out.
+    std::vector<std::unique_ptr<HeldTasks>> fHeld;
+    mutable std::vector<HeldTasks*>         fNeeded;
 };
 
 #endif

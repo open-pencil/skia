@@ -21,6 +21,7 @@
 #include "src/gpu/ganesh/GrCaps.h"
 #include "src/gpu/ganesh/GrGpuBuffer.h"  // IWYU pragma: keep
 #include "src/gpu/ganesh/GrOpsRenderPass.h"
+#include "src/gpu/ganesh/GrProgramDesc.h"
 #include "src/gpu/ganesh/GrSamplerState.h"
 #include "src/gpu/ganesh/GrXferProcessor.h"
 
@@ -35,7 +36,6 @@ class GrAttachment;
 class GrBackendSemaphore;
 class GrDirectContext;
 class GrGLContext;
-class GrProgramDesc;
 class GrProgramInfo;
 class GrRenderTarget;
 class GrRingBuffer;
@@ -636,7 +636,15 @@ public:
     virtual bool precompileShader(const SkData& key, const SkData& data) { return false; }
 
     // Starts building the programs these need that are not cached, without waiting for them.
-    virtual void startPrograms(SkSpan<const GrProgramInfo* const>) {}
+    // Adds those still compiling to 'compiling', if given.
+    virtual void startPrograms(SkSpan<const GrProgramInfo* const>,
+                               skia_private::TArray<GrProgramDesc>* compiling = nullptr) {}
+
+    // Whether programCompiling can tell without waiting for the program.
+    virtual bool canPollPrograms() const { return false; }
+
+    // Whether a program that was started is still compiling.
+    virtual bool programCompiling(const GrProgramDesc&) { return false; }
 
 #if defined(GPU_TEST_UTILS)
     /** Check a handle represents an actual texture in the backend API that has not been freed. */

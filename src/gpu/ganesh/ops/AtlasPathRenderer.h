@@ -65,6 +65,34 @@ public:
                                    const SkPath&);
 
 private:
+    // Identifies a cacheable path mask in an atlas.
+    struct AtlasPathKey {
+        void set(const SkMatrix&, const SkPath&);
+        bool operator==(const AtlasPathKey& k) const {
+            static_assert(sizeof(*this) == sizeof(uint32_t) * 8);
+            return !memcmp(this, &k, sizeof(*this));
+        }
+        uint32_t fPathGenID;
+        float fAffineMatrix[6];
+        uint32_t fFillRule;
+
+        using Hash = SkForceDirectHash<AtlasPathKey>;
+    };
+
+public:
+    // The atlases the paths recorded since the last flush use, which preFlush() instantiates.
+    struct PendingAtlases {
+        skia_private::TArray<sk_sp<AtlasRenderTask>> fRenderTasks;
+        skia_private::THashMap<AtlasPathKey, SkIPoint16, AtlasPathKey::Hash> fPathCache;
+    };
+
+    // Trades the pending atlases for others, along with the tasks that use them.
+    void swapPendingAtlases(PendingAtlases* that) {
+        std::swap(fPending.fRenderTasks, that->fRenderTasks);
+        std::swap(fPending.fPathCache, that->fPathCache);
+    }
+
+private:
     // The atlas is not compatible with DDL. We can only use it on direct contexts.
     AtlasPathRenderer(GrDirectContext*);
 
@@ -108,26 +136,10 @@ private:
     float fAtlasMaxPathWidth = 0;
     int fAtlasInitialSize = 0;
 
-    // A collection of all atlases we've created and used since the last flush. We instantiate these
-    // at flush time during preFlush().
-    skia_private::STArray<4, sk_sp<AtlasRenderTask>> fAtlasRenderTasks;
-
-    // This simple cache remembers the locations of cacheable path masks in the most recent atlas.
-    // Its main motivation is for clip paths.
-    struct AtlasPathKey {
-        void set(const SkMatrix&, const SkPath&);
-        bool operator==(const AtlasPathKey& k) const {
-            static_assert(sizeof(*this) == sizeof(uint32_t) * 8);
-            return !memcmp(this, &k, sizeof(*this));
-        }
-        uint32_t fPathGenID;
-        float fAffineMatrix[6];
-        uint32_t fFillRule;
-
-        using Hash = SkForceDirectHash<AtlasPathKey>;
-    };
-
-    skia_private::THashMap<AtlasPathKey, SkIPoint16, AtlasPathKey::Hash> fAtlasPathCache;
+    // All atlases we've created and used since the last flush, which we instantiate at flush time
+    // during preFlush(), and the locations of cacheable path masks in the most recent one. The
+    // latter's main motivation is for clip paths.
+    PendingAtlases fPending;
 };
 
 }  // namespace skgpu::ganesh

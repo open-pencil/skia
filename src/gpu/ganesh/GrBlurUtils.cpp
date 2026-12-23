@@ -63,6 +63,7 @@
 #include "src/gpu/ganesh/GrColorInfo.h"
 #include "src/gpu/ganesh/GrColorSpaceXform.h"
 #include "src/gpu/ganesh/GrDirectContextPriv.h"
+#include "src/gpu/ganesh/GrDrawingManager.h"
 #include "src/gpu/ganesh/GrFixedClip.h"
 #include "src/gpu/ganesh/GrFragmentProcessor.h"
 #include "src/gpu/ganesh/GrFragmentProcessors.h"
@@ -806,6 +807,7 @@ static bool fillin_view_on_gpu(GrDirectContext* dContext,
     SkASSERT(view.swizzle() == lazyView.swizzle());
     SkASSERT(view.origin() == lazyView.origin());
     trampoline->fProxy = view.asTextureProxyRef();
+    dContext->priv().drawingManager()->linkStandIn(lazyView.proxy(), view.proxy());
 
     return true;
 }
@@ -1381,6 +1383,7 @@ static GrSurfaceProxyView hw_create_filtered_mask(GrDirectContext* dContext,
         SkASSERT(filteredMaskView.origin() == lazyView.origin());
 
         trampoline->fProxy = filteredMaskView.asTextureProxyRef();
+        dContext->priv().drawingManager()->linkStandIn(lazyView.proxy(), filteredMaskView.proxy());
         return lazyView;
     }
 
